@@ -1359,15 +1359,117 @@ const sub=(k,v)=>{S.sub[k]=v;render()};
 const toast=m=>{S.toast=m;render();setTimeout(()=>{S.toast=null;render()},1800)};
 const showModal=(cfg)=>{S.modal=cfg;render()};
 const closeModal=(fn)=>{S.modal=null;if(fn)fn();render()};
+const shortId=id=>{
+  const clean=String(id||'').replace(/[^a-zA-Z0-9]/g,'');
+  return clean.length>6?clean.slice(0,6):String(id||'0');
+};
+const matchesId=(itemId,queryId)=>{
+  if(itemId===undefined||itemId===null||queryId===undefined||queryId===null)return false;
+  const a=String(itemId),b=String(queryId);
+  if(a===b||a.toLowerCase()===b.toLowerCase())return true;
+  if(b.length>=4){
+    const ca=a.replace(/[^a-zA-Z0-9]/g,'').toLowerCase();
+    const cb=b.replace(/[^a-zA-Z0-9]/g,'').toLowerCase();
+    if(cb.length>=4&&(ca.startsWith(cb)||shortId(a).toLowerCase()===cb))return true;
+  }
+  return false;
+};
+const getTodayLabel=()=>{
+  const d=new Date();
+  const dnames=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  const mnames=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  return `${dnames[d.getDay()]} ${d.getDate()} ${mnames[d.getMonth()]}`;
+};
+const parseWhenWindow=(whenStr,createdAt)=>{
+  if(!whenStr)return null;
+  const s=String(whenStr);
+  const mMap={jan:0,feb:1,mar:2,apr:3,may:4,jun:5,jul:6,aug:7,sep:8,oct:9,nov:10,dec:11};
+  const dm=s.match(/(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/i);
+  if(!dm)return null;
+  const day=parseInt(dm[1],10);
+  const month=mMap[dm[2].toLowerCase().slice(0,3)];
+  if(month===undefined)return null;
+  let year=new Date().getFullYear();
+  if(createdAt){
+    const cy=new Date(createdAt).getFullYear();
+    if(cy>=2024&&cy<=2035)year=cy;
+  }
+  const ym=s.match(/\b(202\d)\b/);
+  if(ym)year=parseInt(ym[1],10);
+  const times=[];
+  const tre=/(\d{1,2}):(\d{2})(?:\s*(am|pm))?/gi;
+  let tm;
+  while((tm=tre.exec(s))!==null){
+    let h=parseInt(tm[1],10);
+    const min=parseInt(tm[2],10);
+    const ap=(tm[3]||'').toLowerCase();
+    if(ap==='pm'&&h<12)h+=12;
+    if(ap==='am'&&h===12)h=0;
+    times.push([h,min]);
+  }
+  if(!times.length)return null;
+  const startHM=times[0];
+  const startMs=new Date(year,month,day,startHM[0],startHM[1],0,0).getTime();
+  let endMs;
+  if(times[1]){
+    endMs=new Date(year,month,day,times[1][0],times[1][1],0,0).getTime();
+    if(endMs<=startMs)endMs+=24*3600*1000;
+  }else{
+    endMs=startMs+(105*60*1000);
+  }
+  return {startMs,endMs};
+};
+const getEffectiveMatchStatus=f=>{
+  if(!f)return 'Upcoming';
+  if(f.s==='Completed')return 'Completed';
+  const win=parseWhenWindow(f.t,f.created_at);
+  if(win){
+    const now=Date.now();
+    if(now>=win.endMs){
+      f.s='Completed';
+      return 'Completed';
+    }
+    if(now>=win.startMs&&now<win.endMs){
+      f.s='Live';
+      if(!f.sc)f.sc='0 : 0';
+      return 'Live';
+    }
+  }
+  return f.s||'Upcoming';
+};
+const getEffectiveEventStatus=e=>{
+  if(!e)return 'Upcoming';
+  if(e.status==='Completed')return 'Completed';
+  const win=parseWhenWindow(e.when,e.created_at);
+  if(win){
+    const now=Date.now();
+    if(now>=win.endMs){
+      e.status='Completed';
+      return 'Completed';
+    }
+    if(now>=win.startMs&&now<win.endMs){
+      e.status='Live';
+      return 'Live';
+    }
+  }
+  return e.status||'Upcoming';
+};
+const isGameCompleted=g=>{
+  if(!g)return false;
+  if(g.status==='Completed')return true;
+  const win=parseWhenWindow(g.when,g.created_at);
+  if(win&&Date.now()>=win.endMs)return true;
+  return false;
+};
 const findGame=id=>{
   if(!games||!games.length)return null;
   if(id===undefined||id===null)return games[0];
-  return games.find(x=>String(x.id)===String(id))||games[+id]||null;
+  return games.find(x=>matchesId(x.id,id))||games[+id]||null;
 };
 const findEvent=id=>{
   if(!events||!events.length)return null;
   if(id===undefined||id===null)return events[0];
-  return events.find(x=>String(x.id)===String(id))||events[+id]||null;
+  return events.find(x=>matchesId(x.id,id))||events[+id]||null;
 };
 const currentUserEmail=()=>((S.authUser&&S.authUser.email)||S.user.email||'').trim().toLowerCase();
 const currentUserId=()=>(S.authUser&&S.authUser.id)||'';
@@ -1408,7 +1510,7 @@ const isEventCreator=e=>{
 const findComp=id=>{
   if(!comps||!comps.length)return null;
   if(id===undefined||id===null)return comps[0];
-  return comps.find(x=>String(x.id)===String(id))||comps[+id]||null;
+  return comps.find(x=>matchesId(x.id,id))||comps[+id]||null;
 };
 const isCompCreator=c=>{
   if(!c)return false;
@@ -1478,12 +1580,12 @@ const getUserContext=()=>{
 const findTeam=id=>{
   if(!teams||!teams.length)return null;
   if(id===undefined||id===null)return teams[0];
-  return teams.find(x=>String(x.id)===String(id))||teams[+id]||null;
+  return teams.find(x=>matchesId(x.id,id))||teams[+id]||null;
 };
 const findFixture=id=>{
   if(!fixtures||!fixtures.length)return null;
   if(id===undefined||id===null)return fixtures[0];
-  return fixtures.find(x=>String(x.id)===String(id))||fixtures[+id]||null;
+  return fixtures.find(x=>matchesId(x.id,id))||fixtures[+id]||null;
 };
 const parseFee=feeStr=>{
   if(!feeStr||String(feeStr).toLowerCase()==='free')return 0;
@@ -1495,12 +1597,14 @@ const getAttendItem=(type,id)=>{
     const e=findEvent(id);
     if(!e)return {key:'e_'+id,type:'event',id,title:'Football Event',venue:'Lagos Venue',when:'Upcoming',status:'Upcoming',price:0,feeLabel:'Free',isPaid:false,obj:{going:0}};
     const price=parseFee(e.fee);
-    return {key:'e_'+e.id,type:'event',id:e.id,title:e.title,venue:e.venue,when:e.when,status:e.status,price,feeLabel:price>0?N(price):'Free',isPaid:price>0,obj:e};
+    const effStatus=getEffectiveEventStatus(e);
+    return {key:'e_'+e.id,type:'event',id:e.id,title:e.title,venue:e.venue,when:e.when,status:effStatus,price,feeLabel:price>0?N(price):'Free',isPaid:price>0,obj:e};
   }
   const f=findFixture(id);
   if(!f)return {key:'f_'+id,type:'fixture',id,title:'Match Fixture',venue:'Lagos Pitch',when:'Upcoming',status:'Upcoming',price:0,feeLabel:'Free',isPaid:false,obj:{going:0}};
   const price=+f.price||parseFee(f.fee);
-  return {key:'f_'+f.id,type:'fixture',id:f.id,title:f.h+' vs '+f.a,venue:f.v,when:f.t,status:f.s,price,feeLabel:price>0?N(price):'Free',isPaid:price>0,obj:f};
+  const effStatus=getEffectiveMatchStatus(f);
+  return {key:'f_'+f.id,type:'fixture',id:f.id,title:f.h+' vs '+f.a,venue:f.v,when:f.t,status:effStatus,price,feeLabel:price>0?N(price):'Free',isPaid:price>0,obj:f};
 };
 const openTicketCheckout=(type,id,ev)=>{
   if(ev)ev.stopPropagation();
@@ -1644,6 +1748,19 @@ const verifyPitchPresence=(type,id,silent=false)=>{
 const willBeThereBtn=(type,id,fullWidth=false)=>{
   const info=getAttendItem(type,id);
   const sid=String(info.id);
+  const isCompleted=info.status==='Completed';
+  S.attending=S.attending||{};
+  const cur=S.attending[info.key];
+  if(isCompleted){
+    if(cur&&cur.status==='attended'){
+      return fullWidth
+        ? `<button class="btn" style="background:var(--ok);color:#fff" onclick="toggleWillBeThere('${type}','${sid}',event)">📍 Attended at Venue ✓</button>`
+        : `<button class="will-btn verified" onclick="toggleWillBeThere('${type}','${sid}',event)">📍 Attended ✓</button>`;
+    }
+    return fullWidth
+      ? `<button class="btn ghost" disabled style="opacity:.75;cursor:default">🏁 ${type==='event'?'Event Ended':'Match Ended · Full Time'}</button>`
+      : `<span class="tag">${type==='event'?'Event Ended':'Match Ended'}</span>`;
+  }
   if(info.isPaid){
     S.tickets=S.tickets||{};
     const hasTix=S.tickets[info.key];
@@ -1656,8 +1773,6 @@ const willBeThereBtn=(type,id,fullWidth=false)=>{
       ? `<button class="btn" onclick="openTicketCheckout('${type}','${sid}',event)">${ic('ticket')}Get Ticket · ${info.feeLabel}</button>`
       : `<button class="will-btn on" onclick="openTicketCheckout('${type}','${sid}',event)">${ic('ticket')}Get Ticket</button>`;
   }
-  S.attending=S.attending||{};
-  const cur=S.attending[info.key];
   if(cur&&cur.status==='attended'){
     return fullWidth
       ? `<button class="btn" style="background:var(--ok);color:#fff" onclick="toggleWillBeThere('${type}','${sid}',event)">📍 Checked In at Venue ✓</button>`
@@ -1679,48 +1794,48 @@ const getShareBase=()=>{
       return location.host+path;
     }
   }catch(e){}
-  return 'sazzy97.github.io/Football-Community/';
+  return 'football-community-two.vercel.app/';
 };
 const encodeShareObj=obj=>{try{return encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify(obj)))))}catch(e){return ''}};
 const openShare=(type,id)=>{
   const base=getShareBase();
   let item={type,id,title:'Football Community',sub:'Lagos, Nigeria',tag:'Football',url:base,fullUrl:base,img:'game1'};
-  if(type==='venue'){const v=venues[id||0]||venues[0];item={type:'Venue',id:v.id,title:v.name,sub:v.area+' · From '+N(v.from)+'/hr',tag:v.fmts.join(' · '),url:base+'?venue='+(id||0),fullUrl:base+'?venue='+(id||0),img:v.im}}
+  if(type==='venue'){const v=venues[id||0]||venues[0];const u=base+'?v='+(v.id||0);item={type:'Venue',id:v.id,title:v.name,sub:v.area+' · From '+N(v.from)+'/hr',tag:v.fmts.join(' · '),url:u,fullUrl:u,img:v.im}}
   else if(type==='game'){
     const g=findGame(id),v=venues[g.v]||venues[0],vName=g.venueName||v.name;
     const pText=(!g.price||+g.price===0)?'Free':N(g.price)+'/player';
-    const enc=encodeShareObj({id:g.id,title:g.title,v:g.v||0,venueName:vName,pitch:g.pitch,when:g.when,fmt:g.fmt,need:g.need,left:g.left,price:g.price,org:g.org,level:g.level,approval:g.approval,creator_email:g.creator_email||''});
-    const shortU=base+'?game='+encodeURIComponent(g.id);
-    item={type:'Open Game',id:g.id,title:g.title,sub:vName+' · '+g.when,tag:g.fmt+' · '+pText,url:shortU,fullUrl:shortU+(enc?'&g='+enc:''),img:'game1'};
+    const shortU=base+'?g='+encodeURIComponent(shortId(g.id));
+    item={type:'Open Game',id:g.id,title:g.title,sub:vName+' · '+g.when,tag:g.fmt+' · '+pText,url:shortU,fullUrl:shortU,img:'game1'};
   }
   else if(type==='event'){
     const e=findEvent(id);
-    const enc=encodeShareObj({id:e.id,im:e.im||'event1',title:e.title,cat:e.cat,trust:e.trust,venue:e.venue,when:e.when,fee:e.fee,status:e.status,org:e.org,tix:!!e.tix,left:e.left||0,about:e.about||'',going:e.going||1,creator_email:e.creator_email||''});
-    const shortU=base+'?event='+encodeURIComponent(e.id);
-    item={type:'Event',id:e.id,title:e.title,sub:e.venue+' · '+e.when,tag:e.cat+' · '+e.fee,url:shortU,fullUrl:shortU+(enc?'&e='+enc:''),img:e.im||'event1'};
+    const shortU=base+'?e='+encodeURIComponent(shortId(e.id));
+    item={type:'Event',id:e.id,title:e.title,sub:e.venue+' · '+e.when,tag:e.cat+' · '+e.fee,url:shortU,fullUrl:shortU,img:e.im||'event1'};
   }
   else if(type==='comp'){
     const c=findComp(id);
-    const enc=encodeShareObj({id:c.id,name:c.name,type:c.type,season:c.season,teams:c.teams,format:c.format||'11-a-side',area:c.area||'Lagos',venue:c.venue||'',fee:c.fee||'Free',prize:c.prize||'',verified:Boolean(c.verified),desc:c.desc||'',enrolledTeams:c.enrolledTeams||[],creator_email:c.creator_email||'',creator_id:c.creator_id||''});
-    const shortU=base+'?comp='+encodeURIComponent(c.id);
-    item={type:'Competition',id:c.id,title:c.name,sub:(c.verified?'Verified ✓ · ':'')+c.type+' · '+c.season,tag:(c.format||'11-a-side')+' · '+((c.enrolledTeams||[]).length||c.teams)+' teams',url:shortU,fullUrl:shortU+(enc?'&c='+enc:''),img:'event1'};
+    const shortU=base+'?c='+encodeURIComponent(shortId(c.id));
+    item={type:'Competition',id:c.id,title:c.name,sub:(c.verified?'Verified ✓ · ':'')+c.type+' · '+c.season,tag:(c.format||'11-a-side')+' · '+((c.enrolledTeams||[]).length||c.teams)+' teams',url:shortU,fullUrl:shortU,img:'event1'};
   }
-  else if(type==='team'){const t=findTeam(id);item={type:'Team',id:t.id,title:t.name,sub:t.loc+' · '+t.fmt,tag:t.m+' members',url:base+'?team='+encodeURIComponent(t.id),fullUrl:base+'?team='+encodeURIComponent(t.id),img:'event2'}}
+  else if(type==='team'){
+    const t=findTeam(id);
+    const shortU=base+'?t='+encodeURIComponent(shortId(t.id));
+    item={type:'Team',id:t.id,title:t.name,sub:t.loc+' · '+t.fmt,tag:t.m+' members',url:shortU,fullUrl:shortU,img:'event2'};
+  }
   else if(type==='match'){
     const f=findFixture(id);
-    const enc=encodeShareObj({id:f.id,h:f.h,a:f.a,t:f.t,s:f.s,sc:f.sc||'',v:f.v,comp:f.comp||'Lagos Grassroots Cup',fee:f.fee||'Free',price:+f.price||0,going:f.going||1,attended:f.attended||0,org:f.org||'',creator_email:f.creator_email||''});
-    const shortU=base+'?match='+encodeURIComponent(f.id);
-    item={type:'Match Fixture',id:f.id,title:f.h+' '+(f.sc||'vs')+' '+f.a,sub:(f.comp||'Lagos Grassroots Cup')+' · '+f.v,tag:f.s==='Live'?'LIVE · '+f.t:f.t,url:shortU,fullUrl:shortU+(enc?'&m='+enc:''),img:'event1'};
+    const effSt=getEffectiveMatchStatus(f);
+    const shortU=base+'?m='+encodeURIComponent(shortId(f.id));
+    item={type:'Match Fixture',id:f.id,title:f.h+' '+(f.sc||'vs')+' '+f.a,sub:(f.comp||'Lagos Grassroots Cup')+' · '+f.v,tag:effSt==='Live'?'LIVE · '+f.t:f.t,url:shortU,fullUrl:shortU,img:'event1'};
   }
   else if(type==='player'){
     const allP=getAllPlayers();
     const p=allP.find(x=>x.n.toLowerCase()===String(id||'').toLowerCase())||allP[0];
     const c=getPlayerFifaCard(p);
-    const enc=encodeShareObj({n:p.n,pos:p.pos,fmts:p.fmts||p.fmt,area:p.area,av:p.av,exp:p.exp,team:p.team,card:{...c,photo:''}});
-    const shortU=base+'?player='+encodeURIComponent(p.n);
-    item={type:'Player Rate Card',id:p.n,title:`${c.cardName} · ${c.ovr} OVR (${c.posCode})`,sub:`PAC ${c.pac} · SHO ${c.sho} · PAS ${c.pas} · DRI ${c.dri} · DEF ${c.def} · PHY ${c.phy}`,tag:`${c.tier} Card · ${p.area}, Lagos`,url:shortU,fullUrl:shortU+(enc?'&p='+enc:''),img:'game1'};
+    const shortU=base+'?p='+encodeURIComponent(p.n);
+    item={type:'Player Rate Card',id:p.n,title:`${c.cardName} · ${c.ovr} OVR (${c.posCode})`,sub:`PAC ${c.pac} · SHO ${c.sho} · PAS ${c.pas} · DRI ${c.dri} · DEF ${c.def} · PHY ${c.phy}`,tag:`${c.tier} Card · ${p.area}, Lagos`,url:shortU,fullUrl:shortU,img:'game1'};
   }
-  else if(type==='ticket'){const e=events[0];item={type:'Ticket',id:0,title:e.title,sub:e.venue+' · '+e.when,tag:'General Entry',url:base+'?event=0',fullUrl:base+'?event=0',img:e.im}}
+  else if(type==='ticket'){const e=events[0];const u=base+'?e=0';item={type:'Ticket',id:0,title:e?e.title:'Match Ticket',sub:e?(e.venue+' · '+e.when):'Lagos',tag:'General Entry',url:u,fullUrl:u,img:e?e.im:'event1'}}
   S.shareItem=item;
   go('share');
 };
@@ -1764,7 +1879,18 @@ const getTog=(k,def)=>{S.p=S.p||{};return S.p[k]===undefined?def:S.p[k]};
 const flipTog=(k,def,ev)=>{if(ev)ev.stopPropagation();S.p=S.p||{};S.p[k]=!getTog(k,def);render()};
 const tog=(def,k)=>{const on=getTog(k,def);return `<div class="tog ${on?'on':''}" onclick="flipTog('${k}',${def},event)"><i></i></div>`};
 const openDatePicker=(target,cur)=>{
-  S.picker={type:'date',target:target||'gdate',month:10,year:2026,day:13,label:cur||'Fri 13 Nov'};
+  const now=new Date();
+  let yr=now.getFullYear(),mo=now.getMonth(),dy=now.getDate();
+  if(cur){
+    const mMap={jan:0,feb:1,mar:2,apr:3,may:4,jun:5,jul:6,aug:7,sep:8,oct:9,nov:10,dec:11};
+    const dm=String(cur).match(/(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/i);
+    if(dm){
+      dy=parseInt(dm[1],10);
+      const pm=mMap[dm[2].toLowerCase().slice(0,3)];
+      if(pm!==undefined)mo=pm;
+    }
+  }
+  S.picker={type:'date',target:target||'gdate',month:mo,year:yr,day:dy,label:cur||getTodayLabel()};
   render();
 };
 const openTimePicker=(target,cur)=>{
@@ -2401,6 +2527,7 @@ SC.comp=id=>{
   const isCreator=isCompCreator(c);
   const adminOk=isAdminUser();
   const cFixtures=fixtures.filter(f=>(f.comp||'').toLowerCase()===c.name.toLowerCase());
+  cFixtures.forEach(f=>getEffectiveMatchStatus(f));
   const cResults=cFixtures.filter(f=>f.s==='Completed');
   const enrolled=c.enrolledTeams||[];
   const compStandings=(c.standings&&c.standings.length)?c.standings:(enrolled.length?enrolled.map(t=>[t,0,0,0,0,0,0]):[]);
@@ -2577,23 +2704,383 @@ const orgUpdateMatch=(id,action)=>{
  render();
 };
 
+const getMatchLineups=f=>{
+  const def={homeFormation:'4-3-3',awayFormation:'4-3-3',homeXI:[],homeSubs:[],awayXI:[],awaySubs:[],homeSheetImg:'',awaySheetImg:''};
+  if(!f)return def;
+  let stored=null;
+  try{
+    const map=JSON.parse(localStorage.getItem('fc_match_lineups')||'{}');
+    stored=map[String(f.id)]||null;
+  }catch(e){}
+  const lu=f.lineups||stored||{};
+  return {
+    homeFormation:lu.homeFormation||'4-3-3',
+    awayFormation:lu.awayFormation||'4-3-3',
+    homeXI:Array.isArray(lu.homeXI)?lu.homeXI:[],
+    homeSubs:Array.isArray(lu.homeSubs)?lu.homeSubs:[],
+    awayXI:Array.isArray(lu.awayXI)?lu.awayXI:[],
+    awaySubs:Array.isArray(lu.awaySubs)?lu.awaySubs:[],
+    homeSheetImg:lu.homeSheetImg||'',
+    awaySheetImg:lu.awaySheetImg||''
+  };
+};
+const openLineupEditor=(matchId,side='home')=>{
+  const f=findFixture(matchId);
+  if(!f)return;
+  const lu=getMatchLineups(f);
+  S.lineupForm={
+    matchId:f.id,
+    side:side||'home',
+    ...JSON.parse(JSON.stringify(lu)),
+    pNum:'',
+    pName:'',
+    pPos:'MID',
+    pRole:'xi',
+    pCap:false
+  };
+  go('editLineups',f.id);
+};
+const handleTeamSheetUpload=input=>{
+  const file=input&&input.files&&input.files[0];
+  if(!file||!S.lineupForm)return;
+  const reader=new FileReader();
+  reader.onload=ev=>{
+    const img=new Image();
+    img.onload=()=>{
+      const canvas=document.createElement('canvas');
+      let w=img.width,h=img.height;
+      const max=900;
+      if(w>max||h>max){
+        if(w>h){h=Math.round(h*(max/w));w=max}else{w=Math.round(w*(max/h));h=max}
+      }
+      canvas.width=w;canvas.height=h;
+      const ctx=canvas.getContext('2d');
+      ctx.drawImage(img,0,0,w,h);
+      const dataUrl=canvas.toDataURL('image/jpeg',0.82);
+      if(S.lineupForm.side==='away')S.lineupForm.awaySheetImg=dataUrl;
+      else S.lineupForm.homeSheetImg=dataUrl;
+      toast('Team sheet image attached!');
+      render();
+    };
+    img.src=ev.target.result;
+  };
+  reader.readAsDataURL(file);
+};
+const addLineupPlayer=()=>{
+  const lf=S.lineupForm;
+  if(!lf)return;
+  const nm=(lf.pName||'').trim();
+  if(!nm){toast('Enter player name');return}
+  const isAway=lf.side==='away';
+  const listKey=isAway?(lf.pRole==='sub'?'awaySubs':'awayXI'):(lf.pRole==='sub'?'homeSubs':'homeXI');
+  const list=lf[listKey]||[];
+  const num=(lf.pNum||'').trim()||String(list.length+1);
+  if(lf.pCap){
+    (lf[isAway?'awayXI':'homeXI']||[]).forEach(x=>x.captain=false);
+    (lf[isAway?'awaySubs':'homeSubs']||[]).forEach(x=>x.captain=false);
+  }
+  list.push({num,name:nm,pos:lf.pPos||'MID',captain:Boolean(lf.pCap)});
+  lf[listKey]=list;
+  lf.pName='';
+  lf.pNum='';
+  lf.pCap=false;
+  render();
+};
+const quickAddLineupPlayer=(name,pos='MID')=>{
+  const lf=S.lineupForm;
+  if(!lf||!name)return;
+  const isAway=lf.side==='away';
+  const xiKey=isAway?'awayXI':'homeXI';
+  const subKey=isAway?'awaySubs':'homeSubs';
+  const allCur=[...(lf[xiKey]||[]),...(lf[subKey]||[])];
+  if(allCur.some(p=>p.name.toLowerCase()===name.toLowerCase())){
+    toast(name+' is already on the team sheet');
+    return;
+  }
+  const targetKey=(lf[xiKey]||[]).length<11?xiKey:subKey;
+  const num=String(allCur.length+1);
+  const posMap={'Goalkeeper':'GK','Defender':'DEF','Midfielder':'MID','Forward':'FWD','Striker':'FWD','Winger':'FWD'};
+  const cleanPos=posMap[pos]||pos||'MID';
+  lf[targetKey].push({num,name,pos:cleanPos,captain:allCur.length===0});
+  toast(`Added ${name} to ${targetKey.includes('XI')?'Starting Lineup':'Substitutes'}`);
+  render();
+};
+const removeLineupPlayer=(listKey,idx)=>{
+  if(!S.lineupForm||!Array.isArray(S.lineupForm[listKey]))return;
+  S.lineupForm[listKey].splice(idx,1);
+  render();
+};
+const toggleLineupCaptain=(listKey,idx)=>{
+  const lf=S.lineupForm;
+  if(!lf||!Array.isArray(lf[listKey]))return;
+  const isAway=listKey.startsWith('away');
+  const wasCap=Boolean(lf[listKey][idx]&&lf[listKey][idx].captain);
+  (lf[isAway?'awayXI':'homeXI']||[]).forEach(x=>x.captain=false);
+  (lf[isAway?'awaySubs':'homeSubs']||[]).forEach(x=>x.captain=false);
+  if(lf[listKey][idx])lf[listKey][idx].captain=!wasCap;
+  render();
+};
+const saveMatchLineups=()=>{
+  const lf=S.lineupForm;
+  if(!lf)return;
+  const f=findFixture(lf.matchId);
+  if(!f)return;
+  f.lineups={
+    homeFormation:lf.homeFormation||'4-3-3',
+    awayFormation:lf.awayFormation||'4-3-3',
+    homeXI:lf.homeXI||[],
+    homeSubs:lf.homeSubs||[],
+    awayXI:lf.awayXI||[],
+    awaySubs:lf.awaySubs||[],
+    homeSheetImg:lf.homeSheetImg||'',
+    awaySheetImg:lf.awaySheetImg||'',
+    updatedAt:new Date().toISOString()
+  };
+  try{
+    const map=JSON.parse(localStorage.getItem('fc_match_lineups')||'{}');
+    map[String(f.id)]=f.lineups;
+    localStorage.setItem('fc_match_lineups',JSON.stringify(map));
+  }catch(e){}
+  if(window.FCData){
+    FCData.persistLocal();
+    FCData.updateFixture(f);
+  }
+  S.sub.matchTab='Lineups';
+  back();
+  toast('Official team sheets published!');
+};
+SC.editLineups=id=>{
+  const f=findFixture(id||(S.lineupForm&&S.lineupForm.matchId));
+  if(!f)return `${hdr('Team Sheets')}<div class="card"><p>Match not found.</p></div>`;
+  if(!S.lineupForm||String(S.lineupForm.matchId)!==String(f.id)){
+    const lu=getMatchLineups(f);
+    S.lineupForm={matchId:f.id,side:'home',...JSON.parse(JSON.stringify(lu)),pNum:'',pName:'',pPos:'MID',pRole:'xi',pCap:false};
+  }
+  const lf=S.lineupForm;
+  const isAway=lf.side==='away';
+  const teamName=isAway?f.a:f.h;
+  const formKey=isAway?'awayFormation':'homeFormation';
+  const xiKey=isAway?'awayXI':'homeXI';
+  const subKey=isAway?'awaySubs':'homeSubs';
+  const imgKey=isAway?'awaySheetImg':'homeSheetImg';
+  const formations=['4-3-3','4-2-3-1','4-4-2','3-5-2','3-4-3','5-a-side (1-2-1)','7-a-side (2-3-1)'];
+  const allP=getAllPlayers();
+  const existingNames=new Set([...(lf[xiKey]||[]),...(lf[subKey]||[])].map(x=>x.name.toLowerCase()));
+  const quickSuggestions=allP.filter(p=>p.n&&!existingNames.has(p.n.toLowerCase())).slice(0,8);
+
+  return `${hdr('Publish Team Sheets')}
+  <div class="note" style="margin-bottom:12px">Publish the Starting XI &amp; Substitutes or upload a photo of the official team sheet for <b>${f.h} vs ${f.a}</b>.</div>
+  <div class="tabs" style="margin-bottom:14px">
+    <button type="button" class="${!isAway?'on':''}" onclick="S.lineupForm.side='home';render()">🏠 ${f.h} (Home)</button>
+    <button type="button" class="${isAway?'on':''}" onclick="S.lineupForm.side='away';render()">✈️ ${f.a} (Away)</button>
+  </div>
+
+  <div class="card" style="margin-bottom:14px;background:var(--surface2)">
+    <div class="row sp" style="margin-bottom:8px">
+      <div class="row" style="gap:8px">${crest(teamName,32)}<b>${teamName} · Official Team Sheet Photo</b></div>
+      <span class="tag gold">Option 1</span>
+    </div>
+    <div class="sub small" style="margin-bottom:10px">Upload a photo or image of ${teamName}'s physical or graphic team sheet.</div>
+    ${lf[imgKey]?`
+      <div style="position:relative;border-radius:12px;overflow:hidden;border:1px solid var(--line);margin-bottom:8px;background:#000">
+        <img src="${lf[imgKey]}" style="width:100%;max-height:220px;object-fit:contain;display:block">
+      </div>
+      <div class="col" style="gap:8px">
+        <label class="btn sm ghost" style="width:100%;cursor:pointer;text-align:center">📷 Replace Team Sheet Image<input type="file" accept="image/*" style="display:none" onchange="handleTeamSheetUpload(this)"></label>
+        <button type="button" class="btn sm ghost" style="width:100%;color:var(--bad)" onclick="S.lineupForm['${imgKey}']='';render()">Remove Image</button>
+      </div>
+    `:`
+      <label class="card" style="display:flex;flex-direction:column;align-items:center;justify-content:center;padding:18px;border:1.5px dashed var(--brand);background:var(--surface);border-radius:12px;cursor:pointer;text-align:center">
+        <span style="font-size:24px;margin-bottom:4px">📋</span>
+        <span class="b small">Upload ${teamName} Team Sheet Image</span>
+        <span class="sub" style="font-size:11px">Tap to select photo or graphic from your device (JPG, PNG)</span>
+        <input type="file" accept="image/*" style="display:none" onchange="handleTeamSheetUpload(this)">
+      </label>
+    `}
+  </div>
+
+  <div class="card" style="margin-bottom:14px;background:var(--surface2)">
+    <div class="row sp" style="margin-bottom:10px">
+      <b>${teamName} · Squad Lineup Builder</b>
+      <span class="tag ok">Option 2</span>
+    </div>
+    <div class="field">Tactical Formation
+      <select onchange="S.lineupForm['${formKey}']=this.value;render()">
+        ${formations.map(fm=>`<option value="${fm}" ${lf[formKey]===fm?'selected':''}>${fm}</option>`).join('')}
+      </select>
+    </div>
+
+    ${quickSuggestions.length?`
+      <div class="sub small" style="margin-bottom:6px">1-tap pick from registered community players:</div>
+      <div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:12px">
+        ${quickSuggestions.map(p=>`<button type="button" class="chip" style="font-size:11.5px;padding:5px 10px" onclick="quickAddLineupPlayer('${p.n.replace(/'/g,"\\'")}','${(p.pos||'MID').replace(/'/g,"\\'")}')">+ ${p.n}</button>`).join('')}
+      </div>
+    `:''}
+
+    <div class="b small" style="margin-bottom:6px">Add player to ${teamName} lineup:</div>
+    <div class="row" style="gap:8px">
+      <div class="field" style="width:74px;margin-bottom:8px">Jersey #
+        <input type="number" value="${lf.pNum||''}" oninput="S.lineupForm.pNum=this.value" placeholder="10">
+      </div>
+      <div class="field grow" style="margin-bottom:8px">Player Name
+        <input value="${lf.pName||''}" oninput="S.lineupForm.pName=this.value" placeholder="e.g. David Obasogie" onkeydown="if(event.key==='Enter'){event.preventDefault();addLineupPlayer()}">
+      </div>
+    </div>
+    <div class="row" style="gap:8px">
+      <div class="field grow" style="margin-bottom:10px">Position
+        <select onchange="S.lineupForm.pPos=this.value">
+          ${['GK','DEF','MID','FWD'].map(pos=>`<option value="${pos}" ${lf.pPos===pos?'selected':''}>${pos}</option>`).join('')}
+        </select>
+      </div>
+      <div class="field grow" style="margin-bottom:10px">Squad Role
+        <select onchange="S.lineupForm.pRole=this.value">
+          <option value="xi" ${lf.pRole==='xi'?'selected':''}>Starting Lineup</option>
+          <option value="sub" ${lf.pRole==='sub'?'selected':''}>Substitute</option>
+        </select>
+      </div>
+    </div>
+    <div class="opt" style="padding:10px 12px;margin-bottom:10px" onclick="S.lineupForm.pCap=!S.lineupForm.pCap;render()">
+      <div class="grow"><b class="small">Team Captain (C)</b></div>
+      <div class="tog ${lf.pCap?'on':''}"><i></i></div>
+    </div>
+    <button type="button" class="btn sm" style="width:100%" onclick="addLineupPlayer()">${ic('plus')}Add Player to ${teamName}</button>
+  </div>
+
+  <div class="card" style="margin-bottom:14px">
+    <div class="row sp" style="margin-bottom:8px">
+      <b>Starting Lineup (${(lf[xiKey]||[]).length})</b>
+      <span class="tag">${lf[formKey]}</span>
+    </div>
+    ${(lf[xiKey]||[]).length?`<div class="list">${lf[xiKey].map((p,idx)=>`
+      <div class="row sp" style="padding:8px 0;border-bottom:1px solid var(--line)">
+        <div class="row" style="gap:8px">
+          <span class="badge" style="width:28px;height:28px;font-size:11px;background:var(--brand)">${p.num||idx+1}</span>
+          <div>
+            <div class="b small">${p.name} ${p.captain?`<span class="tag gold" style="font-size:9px;padding:1px 6px">C</span>`:''}</div>
+            <div class="muted" style="font-size:11px">${p.pos||'MID'} · Starter</div>
+          </div>
+        </div>
+        <div class="row" style="gap:6px">
+          <button type="button" class="chip ${p.captain?'on':''}" style="padding:3px 8px;font-size:10px" onclick="toggleLineupCaptain('${xiKey}',${idx})">C</button>
+          <button type="button" class="btn sm ghost" style="padding:3px 8px;color:var(--bad)" onclick="removeLineupPlayer('${xiKey}',${idx})">✕</button>
+        </div>
+      </div>
+    `).join('')}</div>`:`<div class="sub small">No starters added for ${teamName} yet.</div>`}
+
+    <div class="row sp" style="margin:14px 0 8px">
+      <b>Substitutes (${(lf[subKey]||[]).length})</b>
+    </div>
+    ${(lf[subKey]||[]).length?`<div class="list">${lf[subKey].map((p,idx)=>`
+      <div class="row sp" style="padding:8px 0;border-bottom:1px solid var(--line)">
+        <div class="row" style="gap:8px">
+          <span class="badge" style="width:28px;height:28px;font-size:11px;background:var(--surface2);color:var(--text)">${p.num||idx+12}</span>
+          <div>
+            <div class="b small">${p.name}</div>
+            <div class="muted" style="font-size:11px">${p.pos||'MID'} · Substitute</div>
+          </div>
+        </div>
+        <button type="button" class="btn sm ghost" style="padding:3px 8px;color:var(--bad)" onclick="removeLineupPlayer('${subKey}',${idx})">✕</button>
+      </div>
+    `).join('')}</div>`:`<div class="sub small">No substitutes added for ${teamName} yet.</div>`}
+  </div>
+
+  <div class="col" style="gap:10px;width:100%">
+    <button type="button" class="btn" style="width:100%" onclick="saveMatchLineups()">Save &amp; Publish Team Sheets</button>
+    <button type="button" class="btn ghost" style="width:100%" onclick="back()">Cancel</button>
+  </div>`;
+};
+
+const renderMatchLineupsTab=(f,canEdit)=>{
+  const lu=getMatchLineups(f);
+  const hasAny=lu.homeXI.length>0||lu.awayXI.length>0||lu.homeSubs.length>0||lu.awaySubs.length>0||lu.homeSheetImg||lu.awaySheetImg;
+  const renderTeamBox=(teamName,formation,xi,subs,sheetImg,side)=>`
+    <div class="card" style="margin-bottom:12px">
+      <div class="row sp" style="margin-bottom:10px">
+        <div class="row" style="gap:8px">${crest(teamName,34)}<div><div class="b">${teamName}</div><div class="muted small">${side==='home'?'Home Squad':'Away Squad'} · Formation ${formation}</div></div></div>
+        <button type="button" class="btn sm ghost" style="padding:6px 12px;font-size:12px" onclick="openLineupEditor('${f.id}','${side}')">${(xi.length||sheetImg)?'Edit':'+ Add'}</button>
+      </div>
+      ${sheetImg?`
+        <div style="margin-bottom:12px">
+          <div class="small b" style="margin-bottom:6px;color:var(--brand)">📋 Official Uploaded Team Sheet</div>
+          <div style="border-radius:12px;overflow:hidden;border:1px solid var(--line);background:#000;cursor:pointer" onclick="showModal({title:'${teamName.replace(/'/g,"\\'")} · Team Sheet',sub:'Official uploaded matchday team sheet.',primary:'Close'})">
+            <img src="${sheetImg}" style="width:100%;max-height:280px;object-fit:contain;display:block">
+          </div>
+        </div>
+      `:''}
+      ${xi.length?`
+        <div class="small b" style="margin-bottom:6px;color:var(--muted)">STARTING LINEUP (${xi.length})</div>
+        <div style="margin-bottom:${subs.length?'12px':'0'}">
+          ${xi.map((p,i)=>`
+            <div class="row sp" style="padding:7px 0;border-bottom:1px solid var(--line)">
+              <div class="row" style="gap:8px">
+                <span class="badge" style="width:26px;height:26px;font-size:11px;background:var(--brand)">${p.num||i+1}</span>
+                <span class="b small">${p.name}</span>
+                ${p.captain?`<span class="tag gold" style="font-size:9.5px;padding:1px 6px">Captain (C)</span>`:''}
+              </div>
+              <span class="tag" style="font-size:10.5px">${p.pos||'MID'}</span>
+            </div>
+          `).join('')}
+        </div>
+      `:''}
+      ${subs.length?`
+        <div class="small b" style="margin-bottom:6px;color:var(--muted)">SUBSTITUTES (${subs.length})</div>
+        <div>
+          ${subs.map((p,i)=>`
+            <div class="row sp" style="padding:6px 0;border-bottom:1px solid var(--line)">
+              <div class="row" style="gap:8px">
+                <span class="badge" style="width:24px;height:24px;font-size:10px;background:var(--surface2);color:var(--text)">${p.num||i+12}</span>
+                <span class="small">${p.name}</span>
+              </div>
+              <span class="tag" style="font-size:10px">${p.pos||'MID'}</span>
+            </div>
+          `).join('')}
+        </div>
+      `:''}
+      ${(!xi.length&&!subs.length&&!sheetImg)?`<div class="sub small">No team sheet published for ${teamName} yet. Tap <b>+ Add</b> to select players or upload a team sheet photo.</div>`:''}
+    </div>
+  `;
+
+  if(!hasAny){
+    return `<div class="card" style="text-align:center;padding:24px 18px">
+      <div style="font-size:30px;margin-bottom:6px">📋</div>
+      <div class="b">Lineups &amp; Official Team Sheets</div>
+      <div class="sub small" style="margin:6px 0 16px">Build the Starting XI &amp; Substitutes or upload an image of the official team sheet for <b>${f.h}</b> and <b>${f.a}</b>.</div>
+      <div class="col" style="gap:10px;width:100%">
+        <button type="button" class="btn" style="width:100%" onclick="openLineupEditor('${f.id}','home')">📋 Publish ${f.h} Lineup / Team Sheet</button>
+        <button type="button" class="btn ghost" style="width:100%" onclick="openLineupEditor('${f.id}','away')">📋 Publish ${f.a} Lineup / Team Sheet</button>
+      </div>
+    </div>`;
+  }
+  return `
+    ${renderTeamBox(f.h,lu.homeFormation,lu.homeXI,lu.homeSubs,lu.homeSheetImg,'home')}
+    ${renderTeamBox(f.a,lu.awayFormation,lu.awayXI,lu.awaySubs,lu.awaySheetImg,'away')}
+    <div class="col" style="gap:10px;margin-top:12px;width:100%">
+      <button type="button" class="btn" style="width:100%" onclick="openLineupEditor('${f.id}','home')">📋 Edit Lineups &amp; Team Sheets</button>
+    </div>
+  `;
+};
+
 SC.match=id=>{
  const f=findFixture(id);
+ if(!f&&window.FCData&&FCData.loading){
+   return `<div style="text-align:center;padding-top:150px"><div class="spinner"></div><h1 style="margin-top:24px">Loading match details</h1><p class="sub" style="margin-top:6px">Fetching real-time fixture data…</p></div>`;
+ }
  if(!f)return `${hdr('Match details')}<div class="card" style="text-align:center;padding:32px 16px"><p>Match fixture not found.</p><button class="btn sm" onclick="jump('events')">Browse Matches</button></div>`;
+ const effStatus=getEffectiveMatchStatus(f);
  const sid=String(f.id),info=getAttendItem('fixture',f.id),k=S.sub.matchTab||'Timeline',gCount=f.going||1,cur=(S.attending&&S.attending[info.key])||null;
  const hasTix=S.tickets&&S.tickets[info.key],canEdit=isFixtureCreator(f);
- const isLive=f.s==='Live',isDone=f.s==='Completed';
+ const isLive=effStatus==='Live',isDone=effStatus==='Completed';
  const tlItems=(f.timeline&&f.timeline.length)?f.timeline:[];
  const mbody={
   Timeline:tlItems.length
     ? `<div class="list">${tlItems.map(t=>`<div class="card small row"><span class="tag ${String(t[1]).includes('Goal')||t[0]==='FT'?'ok':''}">${t[0]}</span><span class="grow">${t[1]}</span></div>`).join('')}</div>`
-    : `<div class="card" style="text-align:center;padding:22px"><div class="b">${isLive?'Match in progress':isDone?'Match concluded':`Kickoff: ${f.t}`}</div><div class="sub small" style="margin-top:4px">${isLive||isDone?'Timeline updates are recorded by the match organiser.':'Match timeline &amp; live updates will appear here once kickoff begins.'}</div></div>`,
-  Lineups:`<div class="card" style="text-align:center;padding:22px"><div class="b">Lineups &amp; Squads</div><div class="sub small" style="margin-top:4px">${f.h} and ${f.a} squad rosters are managed by team captains. Official team sheets will be published before kickoff.</div></div>`,
-  Stats:`<div class="card"><div class="kv"><span class="muted">Goals</span><b>${f.sc||'0 : 0'}</b></div><div class="kv"><span class="muted">Status</span><b>${f.s}</b></div><div class="kv"><span class="muted">Venue</span><b>${f.v}</b></div></div>`,
-  Info:`<div class="card"><div class="kv"><span class="muted">Competition</span><b>${f.comp||'Match Fixture'}</b></div><div class="kv"><span class="muted">Field / Venue</span><b>${f.v}</b></div><div class="kv"><span class="muted">Kickoff</span><b>${f.t}</b></div><div class="kv"><span class="muted">Entry</span><b>${info.feeLabel}</b></div><div class="kv"><span class="muted">Status</span><span class="tag ${isLive?'live':''}">${isLive?'Live · In Play':f.s}</span></div><div class="kv"><span class="muted">Organiser</span><b>${f.org||'Competition Organiser'}</b></div><div class="kv"><span class="muted">Spectators</span><b>${gCount} going · ${f.attended||0} checked in</b></div></div>`
+    : `<div class="card" style="text-align:center;padding:22px"><div class="b">${isLive?'Match in progress':isDone?'Match concluded · Full Time':`Kickoff: ${f.t}`}</div><div class="sub small" style="margin-top:4px">${isLive||isDone?'Timeline updates are recorded by the match organiser.':'Match timeline &amp; live updates will appear here once kickoff begins.'}</div></div>`,
+  Lineups:renderMatchLineupsTab(f,canEdit),
+  Stats:`<div class="card"><div class="kv"><span class="muted">Goals</span><b>${f.sc||'0 : 0'}</b></div><div class="kv"><span class="muted">Status</span><b>${effStatus}</b></div><div class="kv"><span class="muted">Venue</span><b>${f.v}</b></div></div>`,
+  Info:`<div class="card"><div class="kv"><span class="muted">Competition</span><b>${f.comp||'Match Fixture'}</b></div><div class="kv"><span class="muted">Field / Venue</span><b>${f.v}</b></div><div class="kv"><span class="muted">Kickoff</span><b>${f.t}</b></div><div class="kv"><span class="muted">Entry</span><b>${info.feeLabel}</b></div><div class="kv"><span class="muted">Status</span><span class="tag ${isLive?'live':''}">${isLive?'Live · In Play':effStatus}</span></div><div class="kv"><span class="muted">Organiser</span><b>${f.org||'Competition Organiser'}</b></div><div class="kv"><span class="muted">Spectators</span><b>${gCount} going · ${f.attended||0} checked in</b></div></div>`
  }[k];
  return `${hdr('Match details',`<div class="row" style="gap:8px">${canEdit?`<button class="btn sm ghost" style="padding:8px 12px" onclick="openEditFixture('${sid}')">Edit</button>`:''}<button class="round" onclick="openShare('match','${sid}')">${ic('share')}</button></div>`)}\
- <div class="hero" style="text-align:center"><span class="tag ${isLive?'live':'gold'}">${isLive?"LIVE":f.s+' · '+f.t}</span><div class="sub" style="margin:8px 0">${f.comp||'Match Fixture'} · ${f.v}</div><div class="row sp"><div style="flex:1"><div style="margin:0 auto 6px;width:44px">${crest(f.h,44)}</div><b>${f.h}</b></div><span class="score">${f.sc||'VS'}</span><div style="flex:1"><div style="margin:0 auto 6px;width:44px">${crest(f.a,44)}</div><b>${f.a}</b></div></div></div>
+ <div class="hero" style="text-align:center"><span class="tag ${isLive?'live':'gold'}">${isLive?"LIVE":effStatus+' · '+f.t}</span><div class="sub" style="margin:8px 0">${f.comp||'Match Fixture'} · ${f.v}</div><div class="row sp"><div style="flex:1"><div style="margin:0 auto 6px;width:44px">${crest(f.h,44)}</div><b>${f.h}</b></div><span class="score">${f.sc||(isDone?'FT':'VS')}</span><div style="flex:1"><div style="margin:0 auto 6px;width:44px">${crest(f.a,44)}</div><b>${f.a}</b></div></div></div>
  ${canEdit?`<div class="org-box">
    <div class="row sp"><div><span class="tag gold">ORGANISER MATCH CONSOLE</span><div class="b small" style="margin-top:4px">Live updates sync to all spectators</div></div><button class="btn sm ghost" onclick="openEditFixture('${sid}')">Edit Match</button></div>
    <div class="mini-stats">
@@ -2601,20 +3088,23 @@ SC.match=id=>{
      <div class="mini-stat"><b>${f.attended||0}</b><small>At Venue ✓</small></div>
      <div class="mini-stat"><b>${f.tixSold||0}</b><small>Tickets Sold</small></div>
    </div>
-   ${f.s==='Upcoming'?`<button class="btn sm" style="width:100%" onclick="orgUpdateMatch('${sid}','kickoff')">⚽ Kick Off Match (Go Live)</button>`:''}
-   ${f.s==='Live'?`<div class="col"><button class="btn sm" onclick="orgUpdateMatch('${sid}','goalH')">⚽ +1 Goal · ${f.h}</button><button class="btn sm" onclick="orgUpdateMatch('${sid}','goalA')">⚽ +1 Goal · ${f.a}</button><button class="btn sm ghost" onclick="orgUpdateMatch('${sid}','ft')">🏁 End Match (Full Time)</button></div>`:''}
-   ${f.s==='Completed'?`<button class="btn sm ghost" style="width:100%" onclick="openEditFixture('${sid}')">Edit Final Result / Details</button>`:''}
+   <div class="col" style="gap:8px">
+     ${effStatus==='Upcoming'?`<button class="btn sm" style="width:100%" onclick="orgUpdateMatch('${sid}','kickoff')">⚽ Kick Off Match (Go Live)</button>`:''}
+     ${effStatus==='Live'?`<button class="btn sm" style="width:100%" onclick="orgUpdateMatch('${sid}','goalH')">⚽ +1 Goal · ${f.h}</button><button class="btn sm" style="width:100%" onclick="orgUpdateMatch('${sid}','goalA')">⚽ +1 Goal · ${f.a}</button><button class="btn sm ghost" style="width:100%" onclick="orgUpdateMatch('${sid}','ft')">🏁 End Match (Full Time)</button>`:''}
+     ${effStatus==='Completed'?`<button class="btn sm ghost" style="width:100%" onclick="openEditFixture('${sid}')">Edit Final Result / Details</button>`:''}
+     <button class="btn sm ghost" style="width:100%" onclick="openLineupEditor('${sid}','home')">📋 Publish / Edit Lineups &amp; Team Sheet</button>
+   </div>
  </div>`:''}
  <div class="pitch-box">
    <div class="row sp">
-     <div class="row" style="gap:8px">${faces(3,Math.max(0,gCount-3))}<div><div class="b small">${info.isPaid?gCount+' spectators attending':gCount+' fans going'}</div><div class="muted" style="font-size:11px">${info.isPaid?'Paid match · Get your ticket & entry code':(f.attended?f.attended+' verified at venue · ':'Free match · Watching at '+f.v+'?')}</div></div></div>
-     ${info.isPaid?`<span class="tag ${hasTix?'ok':'gold'}">${hasTix?'Ticket Issued ✓':info.feeLabel}</span>`:(cur?`<span class="tag ${cur.status==='attended'?'ok':'gold'}">${cur.status==='attended'?'Checked In ✓':'Going ✓'}</span>`:`<span class="tag ok">Free</span>`)}
+     <div class="row" style="gap:8px">${faces(3,Math.max(0,gCount-3))}<div><div class="b small">${info.isPaid?gCount+' spectators attending':gCount+' fans going'}</div><div class="muted" style="font-size:11px">${isDone?'Match has ended · Full Time':info.isPaid?'Paid match · Get your ticket & entry code':(f.attended?f.attended+' verified at venue · ':'Free match · Watching at '+f.v+'?')}</div></div></div>
+     ${isDone?`<span class="tag">Full Time</span>`:info.isPaid?`<span class="tag ${hasTix?'ok':'gold'}">${hasTix?'Ticket Issued ✓':info.feeLabel}</span>`:(cur?`<span class="tag ${cur.status==='attended'?'ok':'gold'}">${cur.status==='attended'?'Checked In ✓':'Going ✓'}</span>`:`<span class="tag ok">Free</span>`)}
    </div>
    <div style="margin-top:12px">${willBeThereBtn('fixture',f.id,true)}</div>
-   ${!info.isPaid&&cur&&cur.status==='going'?`<div style="margin-top:8px"><button class="btn gold" style="width:100%" onclick="verifyPitchPresence('fixture','${sid}')">📍 I'm at the venue (Check In)</button></div>`:''}
+   ${!isDone&&!info.isPaid&&cur&&cur.status==='going'?`<div style="margin-top:8px"><button class="btn gold" style="width:100%" onclick="verifyPitchPresence('fixture','${sid}')">📍 I'm at the venue (Check In)</button></div>`:''}
  </div>
  ${tabsUI('matchTab',['Timeline','Lineups','Stats','Info'])}${mbody}
- <div class="note" style="margin-top:12px">${info.isPaid?'Present your digital ticket code at '+f.v+' for matchday entry.':'Open this match when you arrive at '+f.v+' to verify your spectator attendance.'}</div>`};
+ <div class="note" style="margin-top:12px">${isDone?'This match fixture has concluded.':info.isPaid?'Present your digital ticket code at '+f.v+' for matchday entry.':'Open this match when you arrive at '+f.v+' to verify your spectator attendance.'}</div>`};
 
 const handleTeamLogoUpload=input=>{
   const file=input&&input.files&&input.files[0];
@@ -3741,7 +4231,7 @@ function publishFixture(){
  const priceVal=f.ffree?0:(+f.fprice||1500);
  const feeLabel=priceVal>0?N(priceVal):'Free';
  if(isEdit){
-   const kickoffStr=(f.fdate||'Sat 28 Nov')+' · '+(f.ftime||'16:00').split('–')[0].trim();
+   const kickoffStr=(f.fdate||getTodayLabel())+' · '+(f.ftime||'16:00–17:30').trim();
    const item=findFixture(S.editingFixtureId);
    if(item){
      item.h=(f.fh||item.h).trim();item.a=(f.fa||item.a).trim();item.comp=(f.fcomp||item.comp).trim();
@@ -3755,7 +4245,7 @@ function publishFixture(){
      return;
    }
  }
- const rows=(Array.isArray(f.frows)&&f.frows.length)?f.frows:[{h:f.fh||'',a:f.fa||'',v:f.fvenue||"Teslim Balogun Stadium, Surulere",date:f.fdate||'Sat 28 Nov',time:f.ftime||'16:00–17:30',status:f.fstatus||'Upcoming',score:f.fscore||''}];
+ const rows=(Array.isArray(f.frows)&&f.frows.length)?f.frows:[{h:f.fh||'',a:f.fa||'',v:f.fvenue||"Teslim Balogun Stadium, Surulere",date:f.fdate||getTodayLabel(),time:f.ftime||'16:00–17:30',status:f.fstatus||'Upcoming',score:f.fscore||''}];
  for(let i=0;i<rows.length;i++){
    if(!(rows[i].h||'').trim()||!(rows[i].a||'').trim()){
      toast(`Please enter Home and Away team names for Fixture #${i+1}`);
@@ -3771,7 +4261,7 @@ function publishFixture(){
    const r=rows[i];
    const fid=makeUUID();
    S.myFixtures[fid]=true;
-   const kStr=(r.date||'Sat 28 Nov')+' · '+(r.time||'16:00').split('–')[0].trim();
+   const kStr=(r.date||getTodayLabel())+' · '+(r.time||'16:00–17:30').trim();
    const st=r.status||'Upcoming';
    const item={
      id:fid,h:r.h.trim(),a:r.a.trim(),
@@ -3856,7 +4346,7 @@ function publishEvent(){
  const f=S.form,isEdit=!!S.editingEventId;
  const priceVal=f.efree?0:(+f.eprice||1500);
  const feeLabel=priceVal>0?N(priceVal):'Free';
- const whenStr=(f.edate||'Sat 28 Nov')+' · '+(f.etime||'15:00').split('–')[0].trim();
+ const whenStr=(f.edate||getTodayLabel())+' · '+(f.etime||'15:00–17:00').trim();
  const ename=(f.ename||'Surulere Community Cup').trim();
  const evenue=(f.evenue||'Surulere Playground').trim();
  const ecat=f.ecat||'Grassroots';
@@ -4473,13 +4963,20 @@ function render(){
       <div class="cal-grid">${cells.join('')}</div>
       <div class="col" style="margin-top:18px"><button type="button" class="btn" onclick="applyPicker()">Confirm Date</button><button type="button" class="btn ghost" onclick="S.picker=null;render()">Cancel</button></div>`;
     }else{
-      const starts=['08:00','10:00','14:00','16:00','17:00','18:00','19:00','20:00','21:00'];
-      const ends=['09:00','11:00','15:00','17:00','18:00','19:00','20:00','21:00','22:00'];
-      phtml=`<h2 style="font-size:18px;margin-bottom:4px">Select Time Slot</h2><div class="sub small" style="margin-bottom:10px">Selected: <b>${pk.start} – ${pk.end}</b></div>
-      <div style="text-align:left;font-size:12px;font-weight:700;color:var(--muted)">Start time</div>
+      const starts=['08:00','10:00','12:00','14:00','15:00','16:00','17:00','18:00','19:00','20:00','21:00'];
+      const ends=['09:30','11:30','13:30','15:30','16:30','17:30','18:30','19:30','20:30','21:30','22:30'];
+      phtml=`<h2 style="font-size:18px;margin-bottom:4px">Select Time Slot</h2><div class="sub small" style="margin-bottom:10px">Selected: <b id="pk_time_lbl">${pk.start} – ${pk.end}</b></div>
+      <div style="text-align:left;font-size:12px;font-weight:700;color:var(--muted)">Quick presets (Start time)</div>
       <div class="time-grid">${starts.map((t,idx)=>`<button type="button" class="time-pill ${pk.start===t?'on':''}" onclick="S.picker.start='${t}';S.picker.end='${ends[idx]}';render()">${t}</button>`).join('')}</div>
-      <div style="text-align:left;font-size:12px;font-weight:700;color:var(--muted)">End time</div>
+      <div style="text-align:left;font-size:12px;font-weight:700;color:var(--muted)">Quick presets (End time)</div>
       <div class="time-grid">${ends.map(t=>`<button type="button" class="time-pill ${pk.end===t?'on':''}" onclick="S.picker.end='${t}';render()">${t}</button>`).join('')}</div>
+      <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line);text-align:left">
+        <div style="font-size:12px;font-weight:700;color:var(--brand);margin-bottom:8px">⏱️ Custom Time (Any exact start &amp; end time)</div>
+        <div class="row" style="gap:10px">
+          <div class="field grow" style="margin:0"><span class="small muted">Custom Start</span><input type="time" value="${pk.start}" style="padding:10px;font-weight:700" oninput="S.picker.start=this.value;const el=document.getElementById('pk_time_lbl');if(el)el.textContent=S.picker.start+' – '+S.picker.end"></div>
+          <div class="field grow" style="margin:0"><span class="small muted">Custom End</span><input type="time" value="${pk.end}" style="padding:10px;font-weight:700" oninput="S.picker.end=this.value;const el=document.getElementById('pk_time_lbl');if(el)el.textContent=S.picker.start+' – '+S.picker.end"></div>
+        </div>
+      </div>
       <div class="col" style="margin-top:14px"><button type="button" class="btn" onclick="applyPicker()">Confirm Time</button><button type="button" class="btn ghost" onclick="S.picker=null;render()">Cancel</button></div>`;
     }
     $('phone').insertAdjacentHTML('beforeend',`<div class="modal-backdrop picker-backdrop" onclick="S.picker=null;render()"><div class="modal-card" onclick="event.stopPropagation()">${phtml}</div></div>`);
@@ -4513,9 +5010,9 @@ const faces=(n,extra)=>{const c=['#26734D','#2878C7','#D98B16','#7A3FA0','#D9434
 const teamMini=t=>`<div class="card tmini" onclick="go('team','${t.id}')">${crest(t.name,48)}<div class="b t1" style="margin-top:6px">${t.name}</div><div class="sub small">${t.loc} · ${t.fmt}</div><div class="sub small">${t.m} members</div><button class="btn sm ${S.followed['t'+t.id]||t.role?'ghost':''}" onclick="event.stopPropagation();S.followed['t${t.id}']=!S.followed['t${t.id}'];render()">${t.role?'Your team':S.followed['t'+t.id]?'Following':'Follow'}</button></div>`;
 const slotsLeft={0:'4 slots free',1:'2 slots free',2:'6 slots free'};
 venueCard=v=>{const vImg=v.customPhoto||v.im;const sLeft=slotsLeft[v.id]||'Available slots';return `<div class="card vcard" onclick="go('venue',${v.id})"><div ${pic(vImg,128)}><span class="pill-w">${v.km} km</span>${v.verified?`<span class="tag vtag">${ic('shield')}Verified</span>`:''}</div><div class="vbody"><div class="row sp"><div class="b t1">${v.name}</div><div class="rate">${ic('star')}${v.rating}</div></div><div class="sub">${v.area} · ${v.fmts.join(' · ')}</div><div class="row sp" style="margin-top:8px"><span class="tag ${v.id==1?'warn':'ok'}">${sLeft}</span><span class="price">${N(v.from)}<small>/hr</small></span></div></div></div>`};
-gameCard=g=>{const vObj=venues[g.v]||venues[0],vName=g.venueName||vObj.name,filled=Math.max(g.need-g.left,1),isFree=!g.price||+g.price===0;return `<div class="card gcard" onclick="go('game','${g.id}')"><div ${pic('game1',110)}><span class="pill-w l">${g.fmt}</span><span class="pill-w">${g.left} left</span></div><div class="vbody"><div class="b t1">${g.title}</div><div class="sub">${vName} · ${g.pitch}</div><div class="sub">${g.when}</div><div class="bar" style="margin:10px 0 8px"><i style="width:${Math.min(100,filled/g.need*100)}%"></i></div><div class="row sp">${faces(Math.min(filled,3),Math.max(filled-3,0))}${isFree?`<span class="price" style="color:var(--ok)">Free</span>`:`<span class="price">${N(g.price)}<small>/player</small></span>`}</div></div></div>`};
+gameCard=g=>{const vObj=venues[g.v]||venues[0],vName=g.venueName||vObj.name,filled=Math.max(g.need-g.left,1),isFree=!g.price||+g.price===0,isDone=isGameCompleted(g);return `<div class="card gcard" onclick="go('game','${g.id}')"><div ${pic('game1',110)}><span class="pill-w l">${g.fmt}</span><span class="pill-w" style="${isDone?'background:rgba(15,23,42,.85);color:#fff':''}">${isDone?'Completed':g.left+' left'}</span></div><div class="vbody"><div class="b t1">${g.title}</div><div class="sub">${vName} · ${g.pitch}</div><div class="sub">${g.when}</div><div class="bar" style="margin:10px 0 8px"><i style="width:${Math.min(100,filled/g.need*100)}%"></i></div><div class="row sp">${faces(Math.min(filled,3),Math.max(filled-3,0))}${isDone?`<span class="tag">Ended</span>`:isFree?`<span class="price" style="color:var(--ok)">Free</span>`:`<span class="price">${N(g.price)}<small>/player</small></span>`}</div></div></div>`};
 eventCard=e=>{const sid=String(e.id),gCount=e.going||28,info=getAttendItem('event',e.id);return `<div class="card vcard" onclick="go('event','${sid}')"><div ${pic(e.im||'event1',120)}><span class="pill-w l">${e.cat}</span><button class="pill-w sv" onclick="event.stopPropagation();S.saved['${sid}']=!S.saved['${sid}'];render()" style="color:${S.saved[sid]?'#D94343':'#17211B'}">${ic('heart')}</button></div><div class="vbody"><div class="b t1">${e.title}</div><div class="sub">${e.venue}</div><div class="sub">${e.when}</div><div class="row sp" style="margin-top:8px">${trust(e.trust)}<span class="price">${e.fee}</span></div><div class="will-foot"><div class="row" style="gap:6px">${faces(3,Math.max(0,gCount-3))}<span class="small muted"><b>${gCount}</b> ${info.isPaid?'attending':'going'}</span></div>${willBeThereBtn('event',sid)}</div></div></div>`};
-matchRow=f=>{const gCount=f.going||34,fid=String(f.id!==undefined?f.id:0),info=getAttendItem('fixture',fid);return `<div class="card mrow" onclick="go('match','${fid}')"><div class="row sp small muted"><span>${f.t}</span><div class="row" style="gap:6px"><span class="tag ${info.isPaid?'gold':'ok'}">${info.feeLabel}</span>${f.s==='Live'?'<span class="tag live">LIVE</span>':`<span class="tag">${f.s}</span>`}</div></div><div class="mrow-main"><div class="side">${crest(f.h,40)}<b>${f.h}</b></div><div class="mid">${f.sc?`<span class="scorepill">${f.sc}</span>`:`<span class="timepill">${f.t.split('·').pop().trim()}</span>`}</div><div class="side">${crest(f.a,40)}<b>${f.a}</b></div></div><div class="small muted" style="text-align:center">${ic('pin')} ${f.v}</div><div class="will-foot"><div class="row" style="gap:8px">${faces(3,Math.max(0,gCount-3))}<span class="small muted"><b>${gCount}</b> ${info.isPaid?'attending':'going'}</span></div>${willBeThereBtn('fixture',fid)}</div></div>`};
+matchRow=f=>{const gCount=f.going||34,fid=String(f.id!==undefined?f.id:0),info=getAttendItem('fixture',fid),effSt=getEffectiveMatchStatus(f),kickTime=f.t.split('·').pop().trim().split(/[–-]/)[0].trim();return `<div class="card mrow" onclick="go('match','${fid}')"><div class="row sp small muted"><span>${f.t}</span><div class="row" style="gap:6px"><span class="tag ${info.isPaid?'gold':'ok'}">${info.feeLabel}</span>${effSt==='Live'?'<span class="tag live">LIVE</span>':`<span class="tag">${effSt}</span>`}</div></div><div class="mrow-main"><div class="side">${crest(f.h,40)}<b>${f.h}</b></div><div class="mid">${f.sc?`<span class="scorepill">${f.sc}</span>`:`<span class="timepill">${kickTime}</span>`}</div><div class="side">${crest(f.a,40)}<b>${f.a}</b></div></div><div class="small muted" style="text-align:center">${ic('pin')} ${f.v}</div><div class="will-foot"><div class="row" style="gap:8px">${faces(3,Math.max(0,gCount-3))}<span class="small muted"><b>${gCount}</b> ${info.isPaid?'attending':'going'}</span></div>${willBeThereBtn('fixture',fid)}</div></div>`};
 
 SC.home=()=>`<div class="row sp"><div class="row" onclick="tab('profile')" style="cursor:pointer"><div class="av ring">${ini(S.user.name||'Guest')}</div><div><div class="b" style="font-size:17px">${S.user.name||'Guest'}</div><button class="locl" onclick="event.stopPropagation();S.onb=1;go('onb')">${ic('pin')}${(S.user.loc||'Lekki').split(' and ')[0]}, Lagos${ic('chev')}</button></div></div><button class="round dotted" onclick="go('notifs')">${ic('bell')}</button></div>
 <div class="search full" onclick="tab('explore')" style="margin:20px 0 0">${ic('search')}<span>Search pitches, games or events</span></div>
@@ -4532,14 +5029,47 @@ ${comps.length?`<h2 class="sec">Popular competitions</h2><div class="list">${com
 <h2 class="sec">Recent community activity <a onclick="S.sub.community='Activity';tab('community')">See all ${ic('chev')}</a></h2><div class="list">${getLiveFeedItems().slice(0,3).map(item=>`<div class="card row small" style="cursor:pointer" onclick="${item.act||''}"><div class="av sm">${ic(item.ico||'ball')}</div><div class="grow"><b>${item.text}</b> · <span class="muted">${item.when}</span></div></div>`).join('')}</div>`;
 
 SC.game=id=>{
- const exact=games.find(x=>String(x.id)===String(id))||games[+id];
+ const exact=findGame(id);
  if(!exact&&window.FCData&&FCData.loading){
    return `<div style="text-align:center;padding-top:150px"><div class="spinner"></div><h1 style="margin-top:24px">Loading match details</h1><p class="sub" style="margin-top:6px">Fetching real-time game data…</p></div>`;
  }
  const g=findGame(id);
  if(!g)return `${hdr('Game Details')}<div class="card" style="text-align:center;padding:32px 16px"><p>Game not found.</p><button class="btn sm" onclick="jump('games')">Browse Open Games</button></div>`;
+ const v=venues[g.v>=0?g.v:0]||venues[0],vName=g.venueName||v.name;
+ const isCustom=Boolean(g.isCustomVenue||+g.v<0);
+ const j=Boolean(S.joined&&S.joined[g.id]);
+ const isFull=+g.left<=0;
+ const isDone=isGameCompleted(g);
+ const isFree=!g.price||+g.price===0;
+ const pLabel=isFree?'Free':N(g.price)+'/player';
+ const canEdit=isGameCreator(g);
+ const filled=Math.max(g.need-g.left,1);
+ const gTabs=['Game Details','Matchday Chat'];
+ if(!S.sub.gameTab)S.sub.gameTab='Game Details';
+ if(S.sub.gameTab==='Matchday Chat'){
+   const msgs=getGameChatMessages(g.id);
+   return `${hdr('Matchday Chat',`<button class="round" onclick="openShare('game','${g.id}')">${ic('share')}</button>`)}
+   ${tabsUI('gameTab',gTabs)}
+   <div class="card row sp" style="margin-bottom:12px;background:var(--surface2)"><div><b>${g.title}</b><div class="sub small">${vName} · ${g.when}</div></div><span class="tag gold">${g.fmt}</span></div>
+   <div class="card" style="min-height:220px;max-height:360px;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:12px;margin-bottom:12px">
+     <div style="background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:12.5px;line-height:1.4">
+       <div class="row sp" style="margin-bottom:3px"><span style="font-weight:700;color:var(--brand)">${g.org||'Organiser'} <span class="tag sm gold" style="font-size:9.5px;padding:1px 5px">Host</span></span><span class="muted" style="font-size:10px">Announcement</span></div>
+       <div>Welcome to ${g.title}! Please bring a white shirt and a dark shirt for team bibs. Let's start promptly on time! ⚽</div>
+     </div>
+     ${msgs.length===0?`<div class="sub small" style="text-align:center;margin:auto;padding:16px">No messages yet. Say hello or coordinate matchday meetup!</div>`:msgs.map(m=>`<div style="align-self:${m.isMe?'flex-end':'flex-start'};max-width:82%;background:${m.isMe?'var(--brand)':'var(--surface)'};color:${m.isMe?'#fff':'var(--text)'};border:${m.isMe?'none':'1px solid var(--line)'};border-radius:14px;padding:8px 12px;font-size:13px;line-height:1.4;box-shadow:var(--sh-1)">${m.isMe?'':`<div class="b small" style="color:var(--accent);font-size:11px;margin-bottom:2px">${m.sender}</div>`}<div>${m.text}</div><div style="text-align:right;font-size:9.5px;opacity:.7;margin-top:3px">${m.time||''}</div></div>`).join('')}
+   </div>
+   <div class="hscroll" style="margin-bottom:10px;gap:6px">
+     <button class="chip" style="font-size:11px" onclick="sendGameChatQuick('${g.id}','${(g.title||'').replace(/'/g,"\\'")}','I will be there 15m early ⏰')">⏰ I'll be there 15m early</button>
+     <button class="chip" style="font-size:11px" onclick="sendGameChatQuick('${g.id}','${(g.title||'').replace(/'/g,"\\'")}','Who is bringing bibs & ball? ⚽')">⚽ Who has bibs & ball?</button>
+     <button class="chip" style="font-size:11px" onclick="sendGameChatQuick('${g.id}','${(g.title||'').replace(/'/g,"\\'")}','I can play in goal first half 🧤')">🧤 I can play in goal</button>
+   </div>
+   <div class="row" style="gap:8px">
+     <input id="game_chat_inp" class="grow" style="padding:10px 14px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--text);font-size:13px;outline:none" placeholder="Message matchday players..." onkeydown="if(event.key==='Enter')sendGameChatMessage('${g.id}','${(g.title||'').replace(/'/g,"\\'")}')">
+     <button class="btn sm" style="width:44px;height:42px;padding:0;display:grid;place-items:center" onclick="sendGameChatMessage('${g.id}','${(g.title||'').replace(/'/g,"\\'")}')">${ic('send')}</button>
+   </div>`;
+ }
  const roster=(window.FCData&&FCData.getGameRoster)?FCData.getGameRoster(g):[];
- const btnText=j?'Joined · View Permit Code':isFull?'Slot Full · Check Other Games':(g.approval?'Request to join · '+pLabel:'Join Game · '+pLabel);
+ const btnText=j?'Joined · View Permit Code':isDone?'🏁 Game Completed · Match Ended':isFull?'Slot Full · Check Other Games':(g.approval?'Request to join · '+pLabel:'Join Game · '+pLabel);
  const venueRowHtml=isCustom
    ? `<div class="card vrow" style="margin-top:12px" onclick="showModal({title:'${vName.replace(/'/g,"\\'")}',sub:'Custom venue / local football field selected by the game organiser.',meta:[['Venue / Field','${vName.replace(/'/g,"\\'")}'],['Pitch / Area','${(g.pitch||'Main Pitch').replace(/'/g,"\\'")}'],['Organiser','${(g.org||'Organiser').replace(/'/g,"\\'")}']],primary:'Done'})">${ic('pin')}<div class="grow"><div class="b">${vName}</div><div class="sub small">${g.pitch} · Local Field</div></div><span class="tag">Custom</span></div>`
    : `<div class="card vrow" style="margin-top:12px" onclick="S.sub.venue='Overview';go('venue',{id:${g.v||0},fromGame:true})">${ic('pin')}<div class="grow"><div class="b">${vName}</div><div class="sub small">${g.pitch} · ${v.area}</div></div>${ic('chev')}</div>`;
@@ -4552,16 +5082,16 @@ SC.game=id=>{
      </div>`
    : '';
  return `<div class="bleed"><div ${pic('game1',230)}></div><button class="round ov l" onclick="back()">${ic('back')}</button><button class="round ov r" onclick="openShare('game','${g.id}')">${ic('share')}</button></div>
-<div class="sheetcard"><div class="row sp"><h1 style="font-size:22px">${g.title}</h1><span class="tag gold">${g.fmt}</span></div><div class="row" style="margin:8px 0 14px"><span class="tag">${g.level}</span><span class="tag ${isFull?'bad':g.left<=2?'warn':'ok'}">${isFull?'0 slots left · Full':g.left+' slot'+(g.left===1?'':'s')+' left'}</span></div>
+<div class="sheetcard">${tabsUI('gameTab',gTabs)}<div class="row sp"><h1 style="font-size:22px">${g.title}</h1><span class="tag gold">${g.fmt}</span></div><div class="row" style="margin:8px 0 14px"><span class="tag">${g.level}</span><span class="tag ${isDone?'':isFull?'bad':g.left<=2?'warn':'ok'}">${isDone?'Completed':isFull?'0 slots left · Full':g.left+' slot'+(g.left===1?'':'s')+' left'}</span></div>
 <div class="card row"><div class="av">${ini(g.org||'Org')}</div><div class="grow"><div class="small muted">Hosted by</div><div class="b">${g.org}</div></div>${canEdit?`<button class="btn sm ghost" onclick="openEditGame('${g.id}')">Edit Game</button>`:`<span class="tag">Organiser</span>`}</div>
 <div class="tiles"><div class="tile">${ic('clock')}<small>Date &amp; time</small><b>${g.when}</b></div><div class="tile">${ic('users')}<small>Players</small><b>${filled} of ${g.need} joined</b></div><div class="tile">${ic('ball')}<small>Format</small><b>${g.fmt}</b></div><div class="tile">${ic('card')}<small>Price per player</small><b>${pLabel}</b></div></div>
 ${venueRowHtml}
-<div class="card" style="margin-top:12px"><div class="row sp"><b>Players</b>${faces(Math.min(filled,5),Math.max(filled-5,0))}</div><div class="bar" style="margin:10px 0 6px"><i style="width:${Math.min(100,filled/g.need*100)}%"></i></div><div class="small muted">${g.approval?'Organiser approval required to join':'Join directly'} · ${isFull?'All slots filled':g.left+' slots left'}</div></div>
+<div class="card" style="margin-top:12px"><div class="row sp"><b>Players</b>${faces(Math.min(filled,5),Math.max(filled-5,0))}</div><div class="bar" style="margin:10px 0 6px"><i style="width:${Math.min(100,filled/g.need*100)}%"></i></div><div class="small muted">${g.approval?'Organiser approval required to join':'Join directly'} · ${isDone?'Game concluded':isFull?'All slots filled':g.left+' slots left'}</div></div>
 ${rosterHtml}
 ${g.notes?`<div class="card" style="margin-top:12px"><div class="small muted">Organiser instructions</div><div class="b small" style="margin-top:4px">${g.notes}</div></div>`:''}
-${j?`<div style="margin-top:12px"><button class="btn sm ghost" style="width:100%;color:var(--bad);border-color:rgba(217,67,67,.3)" onclick="leaveOpenGame('${g.id}')">Leave Game (Release My Slot)</button></div>`:''}
+${j&&!isDone?`<div style="margin-top:12px"><button class="btn sm ghost" style="width:100%;color:var(--bad);border-color:rgba(217,67,67,.3)" onclick="leaveOpenGame('${g.id}')">Leave Game (Release My Slot)</button></div>`:''}
 <div class="note" style="margin-top:12px">An open game is a user-created activity, not a venue booking. Withdrawal is subject to the game policy.</div></div>
-<div class="stick"><button class="btn big" onclick="joinOpenGame('${g.id}')"><span>${btnText}</span><i class="arrow">${ic('chev')}</i></button></div>`};
+<div class="stick"><button class="btn big ${isDone&&!j?'ghost':''}" ${isDone&&!j?'disabled style="opacity:.75;cursor:default"':`onclick="joinOpenGame('${g.id}')"`}><span>${btnText}</span>${isDone&&!j?'':`<i class="arrow">${ic('chev')}</i>`}</button></div>`};
 
 SC.welcome=()=>`<div class="welcome2"><button class="skip" onclick="S.stack=[];render()">Skip</button><h1>Find Football<br><em>Matches Near You</em></h1><p>Discover nearby games, check available slots, and join matches instantly.</p>
 <div class="float card"><div class="row"><div class="img has th" style="background-image:url(img/venue1.jpg)"></div><div><span class="tag gold">5-a-side</span><div class="b" style="margin-top:3px">Evening Kickoff</div><div class="sub small">Lekki Goal Arena · Today, 7:00 PM</div></div></div><div class="row sp" style="margin-top:10px">${faces(3,5)}<span class="small muted">8 players joined</span><span class="price">${N(2500)}</span></div></div>
@@ -4612,23 +5142,93 @@ async function submitSignIn(){
     render();
   }
 }
-async function submitPasswordReset(){
-  const em=(S.user.email||'').trim();
-  if(!em||!em.includes('@')){S.authErr='Enter your email address first so we can send the reset link.';render();return}
-  if(window.FCData&&FCData.authResetPassword){
-    const res=await FCData.authResetPassword(em);
-    if(res.ok){
-      showModal({title:'Reset Link Sent ✉️',sub:`We sent password reset instructions to ${em}. Check your inbox.`,primary:'Done'});
-    }else{
-      S.authErr=res.error||'Could not send reset email right now.';
-      render();
-    }
+function submitPasswordReset(){
+  S.authErr=null;
+  S.resetForm={email:(S.user.email||'').trim(),newPass:'',confirmPass:'',show1:false,show2:false};
+  go('resetPassword');
+}
+SC.resetPassword=()=>{
+  S.resetForm=S.resetForm||{email:(S.user.email||'').trim(),newPass:'',confirmPass:'',show1:false,show2:false};
+  const rf=S.resetForm;
+  return `<div style="padding-top:8px">
+    <button class="round" onclick="S.authErr=null;if(S.stack.length>1){back()}else{S.stack=[{s:'signin'}];render()}" aria-label="Back">${ic('back')}</button>
+    <h1 style="margin-top:24px;font-size:28px">Set Your New Password</h1>
+    <p class="sub" style="margin:8px 0 22px">Enter your account email and choose a new password. Once saved, you will be taken to Sign In with your new password.</p>
+    ${S.authErr?`<div class="auth-err">${S.authErr}</div>`:''}
+    <div class="field">Account email address
+      <input type="email" value="${rf.email||''}" oninput="S.resetForm.email=this.value;S.user.email=this.value;S.authErr=null" placeholder="Enter your account email address" autocomplete="email">
+    </div>
+    <div class="field">New password
+      <div class="pw-wrap">
+        <input type="${rf.show1?'text':'password'}" value="${rf.newPass||''}" oninput="S.resetForm.newPass=this.value;S.authErr=null" placeholder="At least 6 characters" autocomplete="new-password">
+        <button type="button" class="pw-eye" onclick="S.resetForm.show1=!S.resetForm.show1;render()" aria-label="Show password">${ic(rf.show1?'eyeOff':'eye')}</button>
+      </div>
+    </div>
+    <div class="field">Confirm new password
+      <div class="pw-wrap">
+        <input type="${rf.show2?'text':'password'}" value="${rf.confirmPass||''}" oninput="S.resetForm.confirmPass=this.value;S.authErr=null" placeholder="Re-enter your new password" autocomplete="new-password" onkeydown="if(event.key==='Enter')submitNewPassword()">
+        <button type="button" class="pw-eye" onclick="S.resetForm.show2=!S.resetForm.show2;render()" aria-label="Show password">${ic(rf.show2?'eyeOff':'eye')}</button>
+      </div>
+    </div>
+    <div class="col" style="gap:10px;margin-top:22px;width:100%">
+      <button type="button" class="btn" style="width:100%" ${S.authBusy?'disabled style="opacity:.6;width:100%"':''} onclick="submitNewPassword()">${S.authBusy?'Updating password...':'Save New Password'}</button>
+      <button type="button" class="btn ghost" style="width:100%" onclick="S.authErr=null;S.stack=[{s:'signin'}];render()">Back to Sign In</button>
+    </div>
+  </div>`;
+};
+async function submitNewPassword(){
+  if(S.authBusy)return;
+  const rf=S.resetForm||{};
+  const em=(rf.email||S.user.email||'').trim().toLowerCase();
+  const npw=rf.newPass||'';
+  const cpw=rf.confirmPass||'';
+  if(!em||!em.includes('@')){
+    S.authErr='Please enter your account email address.';
+    render();
+    return;
   }
+  if(npw.length<6){
+    S.authErr='Your new password must be at least 6 characters.';
+    render();
+    return;
+  }
+  if(npw!==cpw){
+    S.authErr='Passwords do not match. Please make sure both password fields match.';
+    render();
+    return;
+  }
+  S.authBusy=true;
+  S.authErr=null;
+  render();
+  let res={ok:true};
+  if(window.FCData&&FCData.authSetNewPassword){
+    res=await FCData.authSetNewPassword(em,npw);
+  }
+  S.authBusy=false;
+  if(!res.ok){
+    S.authErr=res.error||'Could not update password. Please try again.';
+    render();
+    return;
+  }
+  S.user.email=em;
+  S.user.pass='';
+  S.resetForm=null;
+  S.stack=[{s:'signin'}];
+  render();
+  showModal({
+    title:'New Password Saved! 🔒',
+    sub:`Your password for ${em} has been updated. Please sign in now using your new password.`,
+    meta:[
+      ['Account',em],
+      ['Status','Password Updated ✓']
+    ],
+    primary:'Sign In Now'
+  });
 }
 const confirmSignOut=()=>showModal({title:'Sign out?',sub:'You will sign out of this account on this device. Your games, tickets, and profile remain safely saved in the cloud.',icon:'logout',tone:'warn',danger:true,primary:'Yes, sign out',secondary:'Cancel',primaryFn:()=>{if(window.FCData&&FCData.authSignOut){FCData.authSignOut()}else{S.authUser=null;S.stack=[{s:'signin'}];S.tab='home'}}});
 setTheme('light');
 render();
 </script>
-<script src="fc-data.js?v=22"></script>
+<script src="fc-data.js?v=23"></script>
 </body>
 </html>
