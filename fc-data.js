@@ -194,6 +194,7 @@ const FCData = {
 
     const u = sessionObj.user;
     const meta = u.user_metadata || {};
+    S.isGuest = false;
     S.authUser = { id: u.id, email: u.email, user_metadata: meta };
     S.user.email = u.email || S.user.email;
     if (meta.full_name) S.user.name = meta.full_name;
@@ -2325,6 +2326,7 @@ window.shareVia = function (channel) {
 
 /* ===== Join Open Game Flow (Free -> Permit Code, Paid -> Checkout -> Permit Code) ===== */
 window.joinOpenGame = function (id) {
+  if (typeof window.requireAuth === 'function' && !window.requireAuth('join an open game')) return;
   const g = findGame(id);
   if (!g) return;
 

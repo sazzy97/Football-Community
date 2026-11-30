@@ -1176,6 +1176,7 @@ const renderFifaCard=p=>{
   </div>`;
 };
 const openEditCard=()=>{
+  if(!requireAuth('customize your FIFA Rate Card and avatar'))return;
   const me={
     n:S.user.name||'Player',
     pos:Object.keys(S.user.pos||{}).find(k=>S.user.pos[k])||'Midfielder',
@@ -1261,6 +1262,7 @@ const saveMyCard=()=>{
   toast('Your FIFA Rate Card is updated!');
 };
 const endorsePlayerStat=(playerName,statKey,statLabel)=>{
+  if(!requireAuth('rate and endorse a player on their FIFA Rate Card'))return;
   const key=String(playerName||'').trim().toLowerCase();
   if(!key)return;
   try{
@@ -1351,7 +1353,63 @@ const getUserBookings=()=>{
     return false;
   });
 };
-const go=(s,a)=>{S.stack.push({s,a});render()};
+const isGuestUser=()=>{
+  if(S.authUser&&S.authUser.email)return false;
+  if(S.isGuest)return true;
+  const em=(S.user&&S.user.email||'').trim();
+  const nm=(S.user&&S.user.name||'').trim().toLowerCase();
+  if(!em||!nm||nm==='guest'||nm==='guest player')return true;
+  return !S.authUser;
+};
+const requireAuth=(actionDesc='take this action')=>{
+  if(!isGuestUser())return true;
+  showModal({
+    title:'Create an Account to Continue ⚽',
+    sub:`You are currently browsing as a guest. Create a free account or sign in to ${actionDesc}.`,
+    icon:'user',
+    tone:'warn',
+    primary:'Create Free Account',
+    primaryFn:()=>{
+      S.authErr=null;
+      S.isGuest=false;
+      S.onb=0;
+      if((S.user.name||'').toLowerCase().includes('guest'))S.user.name='';
+      S.user.email='';
+      S.user.pass='';
+      S.stack=[{s:'onb'}];
+    },
+    secondary:'Sign In',
+    secFn:()=>{
+      S.authErr=null;
+      S.stack=[{s:'signin'}];
+    }
+  });
+  return false;
+};
+window.isGuestUser=isGuestUser;
+window.requireAuth=requireAuth;
+const AUTH_GATED_SCREENS={
+  createGame:'create and host an open game',
+  createTeam:'create and register a team',
+  createComp:'create a competition or league',
+  createFixture:'publish match fixtures',
+  createEvent:'publish a football event',
+  submitEvent:'publish a football event',
+  createVenue:'list a pitch facility',
+  book:'book a pitch slot',
+  review:'complete a pitch booking',
+  ticket:'get a match or event ticket',
+  gamePay:'pay for an open game slot',
+  editCard:'customize your FIFA Rate Card and avatar',
+  editLineups:'publish or edit matchday lineups',
+  drafts:'access and manage saved drafts'
+};
+const go=(s,a)=>{
+  if(AUTH_GATED_SCREENS[s]&&!requireAuth(AUTH_GATED_SCREENS[s]))return;
+  if(s==='onb'&&S.onb>0&&!requireAuth('edit your profile and preferences'))return;
+  S.stack.push({s,a});
+  render();
+};
 const back=()=>{S.authErr=null;if(S.stack.length>0){S.stack.pop()}else if(S.tab!=='home'){S.tab='home'};render()};
 const replaceTop=(s,a)=>{if(S.stack.length>0){S.stack[S.stack.length-1]={s,a}}else{S.stack.push({s,a})};render()};
 const tab=t=>{S.tab=t;S.stack=[];render()};
@@ -1608,6 +1666,7 @@ const getAttendItem=(type,id)=>{
 };
 const openTicketCheckout=(type,id,ev)=>{
   if(ev)ev.stopPropagation();
+  if(!requireAuth('get a match or event ticket'))return;
   const info=getAttendItem(type,id);
   S.tickets=S.tickets||{};
   if(S.tickets[info.key]){
@@ -1623,6 +1682,7 @@ const openTicketPass=(type,id,ev)=>{
 };
 const toggleWillBeThere=(type,id,ev)=>{
   if(ev)ev.stopPropagation();
+  if(!requireAuth('RSVP "I will be there" for a match or event'))return;
   const info=getAttendItem(type,id);
   if(info.isPaid){
     openTicketCheckout(type,id);
@@ -1686,6 +1746,7 @@ const toggleWillBeThere=(type,id,ev)=>{
   }
 };
 const verifyPitchPresence=(type,id,silent=false)=>{
+  if(!requireAuth('check in at the match venue'))return;
   S.attending=S.attending||{};
   const info=getAttendItem(type,id);
   const key=info.key;
@@ -1930,8 +1991,10 @@ let matchRow=f=>`<div class="card" onclick="go('match',0)"><div class="row sp sm
 const becomeGuest=()=>{
   S.authBusy=false;
   S.authErr=null;
+  S.isGuest=true;
   S.onb=0;
-  if(!S.user.name||!S.user.name.trim())S.user.name='Guest Player';
+  S.user.name='Guest';
+  S.user.email='';
   if(!S.user.loc)S.user.loc='Lekki and Ajah';
   S.authUser=null;
   S.user.pass='';
@@ -1981,8 +2044,8 @@ SC.onb=()=>{
   <h1>${st[0]}</h1><p class="sub" style="margin:6px 0 20px">${st[1]}</p>${st[2]}
   <div style="margin-top:26px" class="col">
     <button class="btn" ${S.authBusy?'disabled style="opacity:.6"':''} onclick="onbStepSubmit()">${S.authBusy?(editingProfile?'Saving profile...':'Creating account...'):(S.onb<2?'Continue':(editingProfile?'Save Profile':'Create Account'))}</button>
-    ${editingProfile?'':`<button type="button" class="btn ghost" onclick="becomeGuest()">${ic('user')}Become a Guest</button>`}
-    ${editingProfile?'':`<div style="text-align:center;margin-top:4px"><button class="small b" style="color:var(--brand);text-decoration:underline" onclick="S.authErr=null;wlSignin()">I already have an account</button></div>`}
+    ${editingProfile?'':`<div style="text-align:center;margin-top:6px"><button type="button" class="small b" style="color:var(--brand);text-decoration:underline" onclick="S.authErr=null;wlSignin()">I already have an account</button></div>`}
+    ${editingProfile?'':`<div style="text-align:center;margin-top:2px"><button type="button" class="small muted" style="text-decoration:underline;font-weight:500;padding:4px 8px" onclick="becomeGuest()">Continue as a guest</button></div>`}
   </div></div>`};
 function onbStepSubmit(){
   if(S.authBusy)return;
@@ -2019,6 +2082,7 @@ async function finishOnb(){
       render();
       return;
     }
+    S.isGuest=false;
     S.onb=0;
     if(res.needsEmailConfirm){
       S.stack=[{s:'signin'}];
@@ -2103,7 +2167,7 @@ SC.explore=()=>{const k=S.sub.explore;let body='';S.q=S.q||{};
         </div>
         <div class="row sp" style="margin-top:10px">
           <span class="small muted">${c.format||'11-a-side'} · ${tCount} team${tCount===1?'':'s'}${c.area?' · '+c.area:''}</span>
-          <button class="btn sm ${S.followed['c'+c.id]?'ghost':''}" onclick="event.stopPropagation();S.followed['c${c.id}']=!S.followed['c${c.id}'];render()">${S.followed['c'+c.id]?'Following':'Follow'}</button>
+          <button class="btn sm ${S.followed['c'+c.id]?'ghost':''}" onclick="event.stopPropagation();if(!requireAuth('follow a competition'))return;S.followed['c${c.id}']=!S.followed['c${c.id}'];render()">${S.followed['c'+c.id]?'Following':'Follow'}</button>
         </div>
       </div>`;
     }).join(''):`<div class="card small muted" style="text-align:center;padding:24px"><div class="b">No competitions match your search</div><div class="sub small" style="margin-top:4px">Tap "Create Competition" above to start your own!</div></div>`}
@@ -2121,7 +2185,7 @@ SC.venue=arg=>{
   Pitches:`<div class="list">${v.pitches.map(p=>`<div class="card row"><div class="img has" style="width:64px;height:64px;background-image:url(${v.customPhoto?v.customPhoto:`img/${v.im}.jpg`})"></div><div class="grow"><div class="b">${p.n}</div><div class="sub">${p.f}</div></div><div class="b">${N(p.p)}<span class="muted small">/hr</span></div></div>`).join('')}</div>`,
   Reviews:`<div class="row"><span class="score">${v.rating}</span><div class="sub">${v.rev} reviews<br>Verified booking reviews only</div></div><div class="list" style="margin-top:12px">${['Great pitch and lighting.','Easy booking, clean changing rooms.'].map(t=>`<div class="card small"><div class="b">${ic('star')} 5.0</div>${t}</div>`).join('')}</div>`}[k];
  const tabItems=fromGame?['Overview','Reviews']:['Overview','Pitches','Reviews'];
- const ctaHtml=fromGame?'':`<div class="cta"><div><div class="small muted">From</div><div class="b">${N(v.from)}/hr</div></div><button class="btn sm" onclick="S.b={v:${id},p:0,d:2,t:null,pay:'full',ref:null};go('book')">Book a pitch</button></div>`;
+ const ctaHtml=fromGame?'':`<div class="cta"><div><div class="small muted">From</div><div class="b">${N(v.from)}/hr</div></div><button class="btn sm" onclick="if(!requireAuth('book a pitch slot'))return;S.b={v:${id},p:0,d:2,t:null,pay:'full',ref:null};go('book')">Book a pitch</button></div>`;
  return `${hdr(v.name,`<button class="round" onclick="openShare('venue',${id})">${ic('share')}</button>`)}<div ${pic(vImg,170)}>${v.verified?`<span class="tag ok" style="position:absolute;top:12px;left:12px">${ic('shield')}Verified venue</span>`:''}${v.name}</div>
  <div class="row sp" style="margin-top:12px"><div class="sub">${ic('pin')} ${v.area} · ${v.km} km</div><div class="b">${ic('star')} ${v.rating} <span class="muted small">(${v.rev})</span></div></div>
  <div class="hscroll" style="margin-top:10px">${[1,2,3].map(i=>`<div class="img has" style="width:96px;height:66px;background-image:url(img/venue${i}.jpg)"></div>`).join('')}</div>${tabsUI('venue',tabItems)}${b}${ctaHtml}`};
@@ -2151,6 +2215,7 @@ SC.confirm=()=>{const v=venues[S.b.v]||venues[0],pend=S.b.pay==='other';return `
  <div class="col" style="margin-top:20px"><button class="btn" onclick="startCreateGameFromBooking()">Create an open game for this booking</button><button class="btn ghost" onclick="S.sub.activity='Bookings';tab('activity')">View in My Activity</button></div>`};
 
 const startCreateGameFromBooking=()=>{
+ if(!requireAuth('create and host an open game'))return;
  S.editingGameId=null;
  const vIdx=S.b&&S.b.v!==undefined?S.b.v:0;
  const v=venues[vIdx]||venues[0];
@@ -2170,6 +2235,7 @@ const getGameChatMessages=gameId=>{
   }catch(e){return [];}
 };
 const sendGameChatMessage=(gameId,gameTitle)=>{
+  if(!requireAuth('send messages in matchday chat'))return;
   const inp=document.getElementById('game_chat_inp');
   const text=(inp&&inp.value||'').trim();
   if(!text)return;
@@ -2265,6 +2331,7 @@ SC.game=id=>{
 
 const makeUUID=()=>typeof crypto!=='undefined'&&crypto.randomUUID?crypto.randomUUID():'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=Math.random()*16|0;return(c==='x'?r:(r&0x3|0x8)).toString(16)});
 const startCreateGame=resetDraft=>{
+ if(!requireAuth('create and host an open game'))return;
  S.editingGameId=null;
  if(!resetDraft&&DraftManager.has('game')){
    const d=DraftManager.get('game').data;
@@ -2406,7 +2473,7 @@ SC.event=id=>{
  if(!e)return `${hdr('Event')}<div class="card" style="text-align:center;padding:32px 16px"><p>Event not found.</p><button class="btn sm" onclick="jump('events')">Browse Events</button></div>`;
  const sid=String(e.id),info=getAttendItem('event',e.id),gCount=e.going||1,cur=(S.attending&&S.attending[info.key])||null;
  const hasTix=S.tickets&&S.tickets[info.key],canEdit=isEventCreator(e);
- return `${hdr('Event',`<div class="row" style="gap:8px">${canEdit?`<button class="btn sm ghost" style="padding:8px 12px" onclick="openEditEvent('${sid}')">Edit</button>`:''}<button class="round" onclick="S.saved['${sid}']=!S.saved['${sid}'];render()" style="color:${S.saved[sid]?'#D94343':'inherit'}">${ic('heart')}</button><button class="round" onclick="openShare('event','${sid}')">${ic('share')}</button></div>`)}
+ return `${hdr('Event',`<div class="row" style="gap:8px">${canEdit?`<button class="btn sm ghost" style="padding:8px 12px" onclick="openEditEvent('${sid}')">Edit</button>`:''}<button class="round" onclick="if(!requireAuth('save events to your profile'))return;S.saved['${sid}']=!S.saved['${sid}'];render()" style="color:${S.saved[sid]?'#D94343':'inherit'}">${ic('heart')}</button><button class="round" onclick="openShare('event','${sid}')">${ic('share')}</button></div>`)}
  <div ${pic(e.im||'event1',160)}>${e.cat}</div><div class="row" style="margin:12px 0 6px;flex-wrap:wrap">${trust(e.trust)}<span class="tag">${e.status}</span></div>
  <h1>${e.title}</h1>${e.trust==='Community-submitted'?`<div class="note" style="margin-top:10px">Community-submitted. Not an officially verified event.</div>`:''}
  ${canEdit?`<div class="org-box">
@@ -2669,7 +2736,7 @@ SC.comp=id=>{
     </div>
     <div class="row sp" style="margin-top:14px">
       <span class="small" style="color:rgba(255,255,255,.85)">${ic('pin')} ${c.venue||c.area||'Lagos'} · ${enrolled.length} teams</span>
-      <button class="btn gold sm" onclick="S.followed['c${c.id}']=!S.followed['c${c.id}'];render()">${S.followed['c'+c.id]?'Following ✓':'Follow'}</button>
+      <button class="btn gold sm" onclick="if(!requireAuth('follow a competition'))return;S.followed['c${c.id}']=!S.followed['c${c.id}'];render()">${S.followed['c'+c.id]?'Following ✓':'Follow'}</button>
     </div>
   </div>
   ${adminBar}
@@ -2794,6 +2861,7 @@ const getMatchLineups=f=>{
   };
 };
 const openLineupEditor=(matchId,side='home')=>{
+  if(!requireAuth('publish or edit matchday lineups'))return;
   const f=findFixture(matchId);
   if(!f)return;
   const perms=getMatchLineupPermissions(f);
@@ -3291,6 +3359,7 @@ const getTeamChatMessages=teamId=>{
   }catch(e){return [];}
 };
 const sendTeamChatMessage=(teamId,teamName)=>{
+  if(!requireAuth('send messages in team chat'))return;
   const inp=document.getElementById('team_chat_inp');
   const text=(inp&&inp.value||'').trim();
   if(!text)return;
@@ -3330,6 +3399,7 @@ const sendTeamChatQuick=(teamId,teamName,text)=>{
 };
 
 const startCreateTeam=resetDraft=>{
+  if(!requireAuth('create and register a team'))return;
   if(!resetDraft&&DraftManager.has('team')){
     S.form=DraftManager.get('team').data;
   }else{
@@ -3530,7 +3600,7 @@ SC.team=id=>{
    </div>
    ${t.desc?`<div class="small" style="margin-top:8px;color:rgba(255,255,255,0.9);max-width:320px;margin-left:auto;margin-right:auto;line-height:1.4">${t.desc}</div>`:''}
    <div class="col" style="margin-top:14px">
-     <button class="btn gold sm" onclick="if(${isTeamPlayer}){openShare('team','${t.id}')}else{S.followed['t${t.id}']=!S.followed['t${t.id}'];render()}">${isTeamPlayer?'Invite players':S.followed['t'+t.id]?'Following':'Follow team'}</button>
+     <button class="btn gold sm" onclick="if(${isTeamPlayer}){openShare('team','${t.id}')}else{if(!requireAuth('follow a team'))return;S.followed['t${t.id}']=!S.followed['t${t.id}'];render()}">${isTeamPlayer?'Invite players':S.followed['t'+t.id]?'Following':'Follow team'}</button>
      <button class="btn sm ghost" style="background:rgba(255,255,255,.14);color:#fff" onclick="openShare('team','${t.id}')">${ic('share')}Share team</button>
    </div>
  </div>
@@ -3557,7 +3627,7 @@ SC.team=id=>{
  <div class="list">${squadMembers.map(m=>{const c=getPlayerFifaCard({n:m[0]});const safeM=m[0].replace(/'/g,"\\'");return `<div class="card row" style="cursor:pointer" onclick="go('player',${m[0]===(S.user.name||'You')?'null':`'${safeM}'`})"><div class="fc-mini-badge ${c.theme&&c.theme!=='epic'?'theme-'+c.theme:''}" style="width:38px;height:44px"><b style="font-size:14px">${c.ovr}</b><small style="font-size:8.5px">${c.posCode}</small></div><b class="grow">${m[0]}</b><span class="tag ${m[1].includes('Captain')?'gold':m[1].includes('Coach')?'ok':''}">${m[1]}</span></div>`}).join('')}</div>
  <h2 class="sec">Upcoming matches</h2>${tUpcoming.length?`<div class="list">${tUpcoming.map(matchRow).join('')}</div>`:`<div class="card small muted" style="text-align:center;padding:16px">No upcoming fixtures scheduled for ${t.name} yet.</div>`}
  <h2 class="sec">Match history</h2>${tHistory.length?`<div class="list">${tHistory.map(matchRow).join('')}</div>`:`<div class="card small muted" style="text-align:center;padding:16px">No completed matches recorded yet.</div>`}
- ${isTeamPlayer?'':`<button class="btn ghost" style="margin-top:14px" onclick="showModal({title:'Join Request Sent!',sub:'The team captain/coach will review your request to join '+t.name+'. Once added to the squad, you will unlock access to the private squad chat.',meta:[['Team','${t.name}'],['Location','${t.loc}'],['Format','${t.fmt}']],primary:'Done'})">Request to join squad</button>`}<div style="text-align:center;margin-top:10px"><a class="small muted" style="cursor:pointer" onclick="showModal({title:'Report Submitted',sub:'Thank you. Our moderation team will review this team profile (PRD §15.5).',primary:'Close'})">Report team</a></div>`};
+ ${isTeamPlayer?'':`<button class="btn ghost" style="margin-top:14px" onclick="if(!requireAuth('request to join a team squad'))return;showModal({title:'Join Request Sent!',sub:'The team captain/coach will review your request to join '+t.name+'. Once added to the squad, you will unlock access to the private squad chat.',meta:[['Team','${t.name}'],['Location','${t.loc}'],['Format','${t.fmt}']],primary:'Done'})">Request to join squad</button>`}<div style="text-align:center;margin-top:10px"><a class="small muted" style="cursor:pointer" onclick="showModal({title:'Report Submitted',sub:'Thank you. Our moderation team will review this team profile (PRD §15.5).',primary:'Close'})">Report team</a></div>`};
 
 SC.createTeam=()=>{
  S.form=S.form||{};
@@ -3818,7 +3888,7 @@ SC.player=target=>{
        <button class="btn ghost" onclick="S.onb=0;S.authErr=null;go('onb')">Edit Personal Details</button>
      </div>`
    : `<div class="col" style="margin-top:14px">
-       <button class="btn" onclick="showModal({title:'Invitation Sent!',sub:'${safeN} has been invited to your team and open game.',meta:[['Player','${safeN}'],['FIFA Rating','${c.ovr} OVR (${c.posCode})'],['Area','${p.area}']],primary:'Done'})">Invite to team / game</button>
+       <button class="btn" onclick="if(!requireAuth('invite a player to your team or game'))return;showModal({title:'Invitation Sent!',sub:'${safeN} has been invited to your team and open game.',meta:[['Player','${safeN}'],['FIFA Rating','${c.ovr} OVR (${c.posCode})'],['Area','${p.area}']],primary:'Done'})">Invite to team / game</button>
        <button class="btn ghost" onclick="openShare('player','${safeN}')">${ic('share')}Share Player Rate Card</button>
        <button class="btn ghost" onclick="showModal({title:'Report Submitted',sub:'Our moderation team will review this player profile (PRD §15.5).',primary:'Close'})">Report</button>
      </div>`}`;
@@ -4128,6 +4198,7 @@ const handleVenuePhotoUpload=input=>{
 };
 
 const startCreateVenue=resetDraft=>{
+  if(!requireAuth('list a pitch facility'))return;
   if(!resetDraft&&DraftManager.has('venue')){
     S.form=DraftManager.get('venue').data;
   }else{
@@ -4376,6 +4447,7 @@ const makeFixtureDraftRow=(defVenue,defDate,defTime)=>({
  h:'',a:'',v:defVenue||"Teslim Balogun Stadium, Surulere",date:defDate||'Sat 28 Nov',time:defTime||'16:00–17:30',status:'Upcoming',score:''
 });
 const startCreateFixture=(compName,resetDraft)=>{
+ if(!requireAuth('publish match fixtures'))return;
  S.editingFixtureId=null;
  if(!resetDraft&&DraftManager.has('fixture')){
    S.form=DraftManager.get('fixture').data;
@@ -4547,6 +4619,7 @@ function publishFixture(){
 }
 
 const startCreateEvent=resetDraft=>{
+ if(!requireAuth('publish a football event'))return;
  S.editingEventId=null;
  if(!resetDraft&&DraftManager.has('event')){
    S.form=DraftManager.get('event').data;
@@ -4684,6 +4757,7 @@ const downloadRulesDoc=id=>{
   toast('Downloading '+(c.rulesDoc.name||'document'));
 };
 const startCreateComp=resetDraft=>{
+  if(!requireAuth('create a competition or league'))return;
   S.editingCompId=null;
   if(!resetDraft&&DraftManager.has('comp')){
     S.form=DraftManager.get('comp').data;
@@ -5257,11 +5331,11 @@ setInterval(()=>{const c=S.stack[S.stack.length-1];if(S.hold===1&&c&&c.s==='revi
 
 /* ===== Refinement layer: components ===== */
 const faces=(n,extra)=>{const c=['#26734D','#2878C7','#D98B16','#7A3FA0','#D94343'];return `<span class="faces">${['TA','EO','AB','CK','SM'].slice(0,n).map((t,k)=>`<i style="background:${c[k%5]}">${t}</i>`).join('')}${extra>0?`<i class="more">+${extra}</i>`:''}</span>`};
-const teamMini=t=>`<div class="card tmini" onclick="go('team','${t.id}')">${crest(t.name,48)}<div class="b t1" style="margin-top:6px">${t.name}</div><div class="sub small">${t.loc} · ${t.fmt}</div><div class="sub small">${t.m} members</div><button class="btn sm ${S.followed['t'+t.id]||t.role?'ghost':''}" onclick="event.stopPropagation();S.followed['t${t.id}']=!S.followed['t${t.id}'];render()">${t.role?'Your team':S.followed['t'+t.id]?'Following':'Follow'}</button></div>`;
+const teamMini=t=>`<div class="card tmini" onclick="go('team','${t.id}')">${crest(t.name,48)}<div class="b t1" style="margin-top:6px">${t.name}</div><div class="sub small">${t.loc} · ${t.fmt}</div><div class="sub small">${t.m} members</div><button class="btn sm ${S.followed['t'+t.id]||t.role?'ghost':''}" onclick="event.stopPropagation();if(!requireAuth('follow a team'))return;S.followed['t${t.id}']=!S.followed['t${t.id}'];render()">${t.role?'Your team':S.followed['t'+t.id]?'Following':'Follow'}</button></div>`;
 const slotsLeft={0:'4 slots free',1:'2 slots free',2:'6 slots free'};
 venueCard=v=>{const vImg=v.customPhoto||v.im;const sLeft=slotsLeft[v.id]||'Available slots';return `<div class="card vcard" onclick="go('venue',${v.id})"><div ${pic(vImg,128)}><span class="pill-w">${v.km} km</span>${v.verified?`<span class="tag vtag">${ic('shield')}Verified</span>`:''}</div><div class="vbody"><div class="row sp"><div class="b t1">${v.name}</div><div class="rate">${ic('star')}${v.rating}</div></div><div class="sub">${v.area} · ${v.fmts.join(' · ')}</div><div class="row sp" style="margin-top:8px"><span class="tag ${v.id==1?'warn':'ok'}">${sLeft}</span><span class="price">${N(v.from)}<small>/hr</small></span></div></div></div>`};
 gameCard=g=>{const vObj=venues[g.v]||venues[0],vName=g.venueName||vObj.name,filled=Math.max(g.need-g.left,1),isFree=!g.price||+g.price===0,isDone=isGameCompleted(g);return `<div class="card gcard" onclick="go('game','${g.id}')"><div ${pic('game1',110)}><span class="pill-w l">${g.fmt}</span><span class="pill-w" style="${isDone?'background:rgba(15,23,42,.85);color:#fff':''}">${isDone?'Completed':g.left+' left'}</span></div><div class="vbody"><div class="b t1">${g.title}</div><div class="sub">${vName} · ${g.pitch}</div><div class="sub">${g.when}</div><div class="bar" style="margin:10px 0 8px"><i style="width:${Math.min(100,filled/g.need*100)}%"></i></div><div class="row sp">${faces(Math.min(filled,3),Math.max(filled-3,0))}${isDone?`<span class="tag">Ended</span>`:isFree?`<span class="price" style="color:var(--ok)">Free</span>`:`<span class="price">${N(g.price)}<small>/player</small></span>`}</div></div></div>`};
-eventCard=e=>{const sid=String(e.id),gCount=e.going||28,info=getAttendItem('event',e.id);return `<div class="card vcard" onclick="go('event','${sid}')"><div ${pic(e.im||'event1',120)}><span class="pill-w l">${e.cat}</span><button class="pill-w sv" onclick="event.stopPropagation();S.saved['${sid}']=!S.saved['${sid}'];render()" style="color:${S.saved[sid]?'#D94343':'#17211B'}">${ic('heart')}</button></div><div class="vbody"><div class="b t1">${e.title}</div><div class="sub">${e.venue}</div><div class="sub">${e.when}</div><div class="row sp" style="margin-top:8px">${trust(e.trust)}<span class="price">${e.fee}</span></div><div class="will-foot"><div class="row" style="gap:6px">${faces(3,Math.max(0,gCount-3))}<span class="small muted"><b>${gCount}</b> ${info.isPaid?'attending':'going'}</span></div>${willBeThereBtn('event',sid)}</div></div></div>`};
+eventCard=e=>{const sid=String(e.id),gCount=e.going||28,info=getAttendItem('event',e.id);return `<div class="card vcard" onclick="go('event','${sid}')"><div ${pic(e.im||'event1',120)}><span class="pill-w l">${e.cat}</span><button class="pill-w sv" onclick="event.stopPropagation();if(!requireAuth('save events to your profile'))return;S.saved['${sid}']=!S.saved['${sid}'];render()" style="color:${S.saved[sid]?'#D94343':'#17211B'}">${ic('heart')}</button></div><div class="vbody"><div class="b t1">${e.title}</div><div class="sub">${e.venue}</div><div class="sub">${e.when}</div><div class="row sp" style="margin-top:8px">${trust(e.trust)}<span class="price">${e.fee}</span></div><div class="will-foot"><div class="row" style="gap:6px">${faces(3,Math.max(0,gCount-3))}<span class="small muted"><b>${gCount}</b> ${info.isPaid?'attending':'going'}</span></div>${willBeThereBtn('event',sid)}</div></div></div>`};
 matchRow=f=>{const gCount=f.going||34,fid=String(f.id!==undefined?f.id:0),info=getAttendItem('fixture',fid),effSt=getEffectiveMatchStatus(f),kickTime=f.t.split('·').pop().trim().split(/[–-]/)[0].trim();return `<div class="card mrow" onclick="go('match','${fid}')"><div class="row sp small muted"><span>${f.t}</span><div class="row" style="gap:6px"><span class="tag ${info.isPaid?'gold':'ok'}">${info.feeLabel}</span>${effSt==='Live'?'<span class="tag live">LIVE</span>':`<span class="tag">${effSt}</span>`}</div></div><div class="mrow-main"><div class="side">${crest(f.h,40)}<b>${f.h}</b></div><div class="mid">${f.sc?`<span class="scorepill">${f.sc}</span>`:`<span class="timepill">${kickTime}</span>`}</div><div class="side">${crest(f.a,40)}<b>${f.a}</b></div></div><div class="small muted" style="text-align:center">${ic('pin')} ${f.v}</div><div class="will-foot"><div class="row" style="gap:8px">${faces(3,Math.max(0,gCount-3))}<span class="small muted"><b>${gCount}</b> ${info.isPaid?'attending':'going'}</span></div>${willBeThereBtn('fixture',fid)}</div></div>`};
 
 SC.home=()=>`<div class="row sp"><div class="row" onclick="tab('profile')" style="cursor:pointer"><div class="av ring">${ini(S.user.name||'Guest')}</div><div><div class="b" style="font-size:17px">${S.user.name||'Guest'}</div><button class="locl" onclick="event.stopPropagation();S.onb=1;go('onb')">${ic('pin')}${(S.user.loc||'Lekki').split(' and ')[0]}, Lagos${ic('chev')}</button></div></div><button class="round dotted" onclick="go('notifs')">${ic('bell')}</button></div>
@@ -5371,8 +5445,8 @@ SC.signin=()=>`<div style="padding-top:8px"><button class="round" onclick="S.aut
  <div class="field">Password<div class="pw-wrap"><input type="${S.showPw?'text':'password'}" value="${S.user.pass||''}" oninput="S.user.pass=this.value;S.authErr=null" onfocus="this.dataset.ph=this.placeholder;this.placeholder=''" onblur="if(this.dataset.ph)this.placeholder=this.dataset.ph" placeholder="Enter your password" autocomplete="current-password"><button type="button" class="pw-eye" onclick="S.showPw=!S.showPw;render()" aria-label="Show password">${ic(S.showPw?'eyeOff':'eye')}</button></div></div>
  <div class="row sp" style="margin:-4px 0 22px"><span class="small muted">Forgot your password?</span><button class="small b" style="color:var(--brand)" onclick="submitPasswordReset()">Reset it</button></div>
  <button class="btn" ${S.authBusy?'disabled style="opacity:.6"':''} onclick="submitSignIn()">${S.authBusy?'Signing in...':'Sign in'}</button>
- <button class="btn ghost" style="margin-top:10px" onclick="becomeGuest()">${ic('user')}Become a Guest</button>
- <p class="small muted" style="text-align:center;margin-top:20px">New here? <button class="b" style="color:var(--brand)" onclick="S.authErr=null;S.onb=0;S.user.name='';S.user.email='';S.user.pass='';S.stack=[{s:'onb'}];render()">Create an account</button></p></div>`;
+ <p class="small muted" style="text-align:center;margin-top:20px">New here? <button class="b" style="color:var(--brand)" onclick="S.authErr=null;S.onb=0;S.user.name='';S.user.email='';S.user.pass='';S.stack=[{s:'onb'}];render()">Create an account</button></p>
+ <div style="text-align:center;margin-top:10px"><button type="button" class="small muted" style="text-decoration:underline;font-weight:500;padding:4px 8px" onclick="becomeGuest()">Continue as a guest</button></div></div>`;
 async function submitSignIn(){
   if(S.authBusy)return;
   const em=(S.user.email||'').trim(),pw=(S.user.pass||'');
@@ -5506,6 +5580,6 @@ const confirmSignOut=()=>showModal({title:'Sign out?',sub:'You will sign out of 
 setTheme('light');
 render();
 </script>
-<script src="fc-data.js?v=23"></script>
+<script src="fc-data.js?v=24"></script>
 </body>
 </html>
