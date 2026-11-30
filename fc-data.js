@@ -579,19 +579,65 @@ const FCData = {
 
   async authResetPassword(email) {
     if (!this.isSupabaseConfigured()) return { ok: false, error: 'Cloud not configured.' };
+    const cleanEmail = (email || '').trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      return { ok: false, error: 'Please enter a valid email address.' };
+    }
     const baseUrl = this.cfg.supabaseUrl.replace(/\/+$/, '');
-    const redirectUrl = 'https://football-community-two.vercel.app/?reset=1';
+    const resetToken = 'rst_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+    const originBase =
+      window.location.protocol === 'https:' && !window.location.hostname.includes('localhost')
+        ? window.location.origin + window.location.pathname
+        : 'https://football-community-two.vercel.app/';
+    const redirectUrl = `${originBase.replace(/\/?$/, '/')}?reset=${encodeURIComponent(resetToken)}&email=${encodeURIComponent(cleanEmail)}`;
+
     try {
+      // 1. Trigger Supabase Auth recovery email with redirect_to in query string & body
       const res = await fetch(`${baseUrl}/auth/v1/recover?redirect_to=${encodeURIComponent(redirectUrl)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', apikey: this.cfg.supabaseKey },
-        body: JSON.stringify({ email })
+        body: JSON.stringify({
+          email: cleanEmail,
+          redirect_to: redirectUrl,
+          gotrue_meta_security: {},
+          options: { emailRedirectTo: redirectUrl }
+        })
       });
+
+      // 2. If Resend API key is configured, also send branded HTML password reset link
+      if (this.cfg.resendKey) {
+        fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${this.cfg.resendKey}`
+          },
+          body: JSON.stringify({
+            from: this.cfg.emailFrom || 'Football Community <onboarding@resend.dev>',
+            to: [cleanEmail],
+            subject: '🔒 Reset Your Football Community Password',
+            html: `<div style="font-family:sans-serif;max-width:520px;margin:0 auto;padding:24px;background:#0B0E14;color:#fff;border-radius:16px">
+              <h2 style="margin:0 0 12px;color:#B8F34A">Football Community Password Reset</h2>
+              <p style="color:#94A3B8;line-height:1.6">Click the button below to open the <b>Set Your New Password</b> screen and choose a new password for your account (${cleanEmail}):</p>
+              <div style="margin:24px 0"><a href="${redirectUrl}" style="display:inline-block;background:#B8F34A;color:#0B0E14;padding:12px 24px;border-radius:10px;font-weight:700;text-decoration:none">Set Your New Password →</a></div>
+              <p style="font-size:12px;color:#64748B">Or copy this link: ${redirectUrl}</p>
+            </div>`
+          })
+        }).catch(() => {});
+      }
+
+      // 3. Log reset request in app_events so token -> email can be verified on click
+      this.record('app_events', {}, 'password_reset_requested', {
+        email: cleanEmail,
+        reset_token: resetToken,
+        redirect_url: redirectUrl
+      });
+
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
         return { ok: false, error: d.msg || d.error_description || 'Could not send reset email.' };
       }
-      return { ok: true };
+      return { ok: true, redirectUrl };
     } catch (e) {
       return { ok: false, error: 'Network error sending reset link.' };
     }
@@ -1506,7 +1552,16 @@ const FCData = {
         const tName = p.team_name || ev.entity_id;
         if (!tName) continue;
         const ownerEmail = (p.owner_contact || ev.user_contact || '').toLowerCase();
-        const isMyTeam = Boolean(authEmail && ownerEmail && ownerEmail === authEmail);
+        const capEmail = (p.captain_contact || ownerEmail || '').toLowerCase();
+        const coachEmail = (p.coach_contact || '').toLowerCase();
+        const isOwner = Boolean(authEmail && ownerEmail && ownerEmail === authEmail);
+        const isCap = Boolean(authEmail && capEmail && capEmail === authEmail);
+        const isCoach = Boolean(authEmail && coachEmail && coachEmail === authEmail);
+        const memberList = Array.isArray(p.members) ? p.members : [];
+        const isMember = Boolean(
+          authEmail && memberList.some((m) => String(m.email || '').toLowerCase() === authEmail)
+        );
+        const myRole = isCoach && isCap ? 'Captain & Coach' : isCoach ? 'Coach' : isCap || isOwner ? (p.creator_role || 'Captain') : isMember ? 'Player' : null;
         const existingIdx = teams.findIndex((t) => t.name.toLowerCase() === tName.toLowerCase());
         const teamObj = {
           id: p.team_id || ev.id || 't_' + String(tName).replace(/\s+/g, '_').toLowerCase(),
@@ -1515,11 +1570,15 @@ const FCData = {
           fmt: p.format || '7-a-side',
           desc: p.description || '',
           logo: p.logo || '',
-          banner: p.banner || '',
-          m: 1,
+          m: Math.max(1, memberList.length || 1),
           owner_name: p.owner_name || (ownerEmail ? ownerEmail.split('@')[0] : 'Captain'),
           owner_contact: ownerEmail,
-          role: isMyTeam ? 'Owner' : null,
+          captain_name: p.captain_name || p.owner_name || '',
+          captain_contact: capEmail,
+          coach_name: p.coach_name || '',
+          coach_contact: coachEmail,
+          members: memberList,
+          role: myRole,
           isCustom: true
         };
         if (existingIdx < 0) {
@@ -1531,10 +1590,40 @@ const FCData = {
             fmt: p.format || teams[existingIdx].fmt,
             desc: p.description || teams[existingIdx].desc,
             logo: p.logo || teams[existingIdx].logo,
-            banner: p.banner || teams[existingIdx].banner,
             owner_name: p.owner_name || teams[existingIdx].owner_name,
-            role: isMyTeam ? 'Owner' : teams[existingIdx].role
+            captain_name: p.captain_name || teams[existingIdx].captain_name || teams[existingIdx].owner_name,
+            captain_contact: capEmail || teams[existingIdx].captain_contact || teams[existingIdx].owner_contact,
+            coach_name: p.coach_name || teams[existingIdx].coach_name || '',
+            coach_contact: coachEmail || teams[existingIdx].coach_contact || '',
+            members: memberList.length ? memberList : (teams[existingIdx].members || []),
+            m: Math.max(teams[existingIdx].m || 1, memberList.length || 1),
+            role: myRole || teams[existingIdx].role
           };
+        }
+      }
+
+      // 2b. Apply team_updated events (squad players, captain, coach updates)
+      const teamUpdEvs = allEvs
+        .filter((ev) => ev.event_name === 'team_updated' && ev.properties && ev.properties.team_name)
+        .slice()
+        .reverse();
+      for (const ev of teamUpdEvs) {
+        const p = ev.properties;
+        const target = teams.find((t) => t.name.toLowerCase() === String(p.team_name).toLowerCase());
+        if (target) {
+          if (p.captain_name !== undefined) target.captain_name = p.captain_name;
+          if (p.captain_contact !== undefined) target.captain_contact = String(p.captain_contact).toLowerCase();
+          if (p.coach_name !== undefined) target.coach_name = p.coach_name;
+          if (p.coach_contact !== undefined) target.coach_contact = String(p.coach_contact).toLowerCase();
+          if (Array.isArray(p.members)) {
+            target.members = p.members;
+            target.m = Math.max(1, p.members.length);
+          }
+          if (authEmail) {
+            if (target.coach_contact === authEmail) target.role = 'Coach';
+            else if (target.captain_contact === authEmail || target.owner_contact === authEmail) target.role = target.role || 'Captain';
+            else if ((target.members || []).some((m) => String(m.email || '').toLowerCase() === authEmail)) target.role = target.role || 'Player';
+          }
         }
       }
 
@@ -1769,7 +1858,7 @@ const FCData = {
       const isTyping = activeEl && ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeEl.tagName);
       const hasModal = window.S && (S.modal || S.picker || S.sheet);
       const curScreen = (window.S && S.stack && S.stack.length > 0) ? S.stack[S.stack.length - 1].s : null;
-      const isFormScreen = ['createGame', 'createTeam', 'createComp', 'createFixture', 'createEvent', 'createVenue', 'signin', 'onb', 'editProfile'].includes(curScreen);
+      const isFormScreen = ['createGame', 'createTeam', 'createComp', 'createFixture', 'createEvent', 'createVenue', 'signin', 'onb', 'editProfile', 'resetPassword', 'editLineups'].includes(curScreen);
 
       if (!isTyping && !hasModal && !isFormScreen && typeof render === 'function') {
         render();
@@ -1899,13 +1988,43 @@ const FCData = {
       const hash = window.location.hash || '';
       const params = new URLSearchParams(window.location.search);
 
-      // 0. Check for password recovery redirect (#access_token=...&type=recovery or ?reset=1)
-      if (hash.includes('type=recovery') || params.get('type') === 'recovery' || params.has('reset')) {
+      // 0. Check for password recovery redirect (#access_token=...&type=recovery or ?reset=...)
+      if (hash.includes('type=recovery') || hash.includes('access_token=') || params.get('type') === 'recovery' || params.has('reset')) {
         const hashParams = new URLSearchParams(hash.replace(/^#/, ''));
-        if (hashParams.get('access_token')) {
-          this.recoveryToken = hashParams.get('access_token');
+        const recToken = hashParams.get('access_token') || params.get('access_token') || '';
+        const recEmail = (params.get('email') || hashParams.get('email') || (window.S && S.user && S.user.email) || '').trim();
+        if (recToken) {
+          this.recoveryToken = recToken;
+          // Fetch user's email from Supabase token so the reset screen pre-fills it automatically
+          if (this.isSupabaseConfigured()) {
+            const baseUrl = this.cfg.supabaseUrl.replace(/\/+$/, '');
+            fetch(`${baseUrl}/auth/v1/user`, {
+              headers: { apikey: this.cfg.supabaseKey, Authorization: `Bearer ${recToken}` }
+            })
+              .then((r) => (r.ok ? r.json() : null))
+              .then((u) => {
+                if (u && u.email && window.S) {
+                  S.user.email = u.email;
+                  S.resetForm = S.resetForm || { newPass: '', confirmPass: '', show1: false, show2: false };
+                  S.resetForm.email = u.email;
+                  if (typeof render === 'function') render();
+                }
+              })
+              .catch(() => {});
+          }
         }
-        S.stack = [{ s: 'resetPassword' }];
+        if (window.S) {
+          if (recEmail) S.user.email = recEmail;
+          S.resetForm = {
+            email: recEmail,
+            token: params.get('reset') || recToken || 'email_link',
+            newPass: '',
+            confirmPass: '',
+            show1: false,
+            show2: false
+          };
+          S.stack = [{ s: 'resetPassword' }];
+        }
         if (typeof render === 'function') render();
         return;
       }

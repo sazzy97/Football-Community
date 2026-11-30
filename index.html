@@ -2704,6 +2704,75 @@ const orgUpdateMatch=(id,action)=>{
  render();
 };
 
+const findRegisteredTeamByName=teamName=>{
+  const clean=(teamName||'').trim().toLowerCase();
+  if(!clean||!teams||!teams.length)return null;
+  return teams.find(t=>(t.name||'').trim().toLowerCase()===clean)||null;
+};
+const isTeamCaptainOrCoach=teamOrName=>{
+  const t=typeof teamOrName==='object'?teamOrName:findRegisteredTeamByName(teamOrName);
+  if(!t)return false;
+  if(t.role&&['Owner','Captain','Coach','Head Coach','Captain & Coach'].includes(t.role))return true;
+  const em=currentUserEmail();
+  const nm=(S.user&&S.user.name||'').trim().toLowerCase();
+  const validName=Boolean(nm&&nm!=='guest'&&nm!=='guest player'&&nm!=='player');
+  if(em){
+    if(t.owner_contact&&String(t.owner_contact).toLowerCase()===em)return true;
+    if(t.captain_contact&&String(t.captain_contact).toLowerCase()===em)return true;
+    if(t.coach_contact&&String(t.coach_contact).toLowerCase()===em)return true;
+  }
+  if(validName){
+    if(t.owner_name&&String(t.owner_name).trim().toLowerCase()===nm)return true;
+    if(t.captain_name&&String(t.captain_name).trim().toLowerCase()===nm)return true;
+    if(t.coach_name&&String(t.coach_name).trim().toLowerCase()===nm)return true;
+  }
+  if(Array.isArray(t.members)){
+    for(const m of t.members){
+      const r=String(m.role||'');
+      if(['Captain','Coach','Head Coach','Owner','Captain & Coach'].includes(r)){
+        if(em&&m.email&&String(m.email).toLowerCase()===em)return true;
+        if(validName&&m.name&&String(m.name).trim().toLowerCase()===nm)return true;
+      }
+    }
+  }
+  return false;
+};
+const isTeamPlayerOrMember=teamOrName=>{
+  const t=typeof teamOrName==='object'?teamOrName:findRegisteredTeamByName(teamOrName);
+  if(!t)return false;
+  if(isTeamCaptainOrCoach(t))return true;
+  if(t.role)return true;
+  const em=currentUserEmail();
+  const nm=(S.user&&S.user.name||'').trim().toLowerCase();
+  const validName=Boolean(nm&&nm!=='guest'&&nm!=='guest player'&&nm!=='player');
+  if(Array.isArray(t.members)){
+    for(const m of t.members){
+      if(em&&m.email&&String(m.email).toLowerCase()===em)return true;
+      if(validName&&m.name&&String(m.name).trim().toLowerCase()===nm)return true;
+    }
+  }
+  return false;
+};
+const getMatchLineupPermissions=f=>{
+  if(!f)return {isOrg:false,homeTeam:null,awayTeam:null,isHomeCapOrCoach:false,isAwayCapOrCoach:false,canEditHome:false,canEditAway:false,canEditAny:false};
+  const isOrg=isFixtureCreator(f);
+  const homeTeam=findRegisteredTeamByName(f.h);
+  const awayTeam=findRegisteredTeamByName(f.a);
+  const isHomeCapOrCoach=Boolean(homeTeam&&isTeamCaptainOrCoach(homeTeam));
+  const isAwayCapOrCoach=Boolean(awayTeam&&isTeamCaptainOrCoach(awayTeam));
+  const canEditHome=Boolean(isOrg||isHomeCapOrCoach);
+  const canEditAway=Boolean(isOrg||isAwayCapOrCoach);
+  return {
+    isOrg,
+    homeTeam,
+    awayTeam,
+    isHomeCapOrCoach,
+    isAwayCapOrCoach,
+    canEditHome,
+    canEditAway,
+    canEditAny:Boolean(canEditHome||canEditAway)
+  };
+};
 const getMatchLineups=f=>{
   const def={homeFormation:'4-3-3',awayFormation:'4-3-3',homeXI:[],homeSubs:[],awayXI:[],awaySubs:[],homeSheetImg:'',awaySheetImg:''};
   if(!f)return def;
@@ -2727,10 +2796,18 @@ const getMatchLineups=f=>{
 const openLineupEditor=(matchId,side='home')=>{
   const f=findFixture(matchId);
   if(!f)return;
+  const perms=getMatchLineupPermissions(f);
+  if(!perms.canEditAny){
+    toast('Only the match organiser or the registered Captain / Coach of the team can edit lineups.');
+    return;
+  }
+  let targetSide=side||'home';
+  if(targetSide==='home'&&!perms.canEditHome&&perms.canEditAway)targetSide='away';
+  if(targetSide==='away'&&!perms.canEditAway&&perms.canEditHome)targetSide='home';
   const lu=getMatchLineups(f);
   S.lineupForm={
     matchId:f.id,
-    side:side||'home',
+    side:targetSide,
     ...JSON.parse(JSON.stringify(lu)),
     pNum:'',
     pName:'',
@@ -2852,27 +2929,52 @@ const saveMatchLineups=()=>{
 SC.editLineups=id=>{
   const f=findFixture(id||(S.lineupForm&&S.lineupForm.matchId));
   if(!f)return `${hdr('Team Sheets')}<div class="card"><p>Match not found.</p></div>`;
+  const perms=getMatchLineupPermissions(f);
+  if(!perms.canEditAny){
+    return `${hdr('Team Sheets')}<div class="card" style="text-align:center;padding:24px"><div class="b">Restricted Access 🔒</div><div class="sub small" style="margin-top:6px">Only the Match Organiser or the registered Captain / Coach of <b>${f.h}</b> or <b>${f.a}</b> can edit official matchday lineups.</div><button class="btn sm" style="margin-top:14px" onclick="back()">Back to Match</button></div>`;
+  }
   if(!S.lineupForm||String(S.lineupForm.matchId)!==String(f.id)){
     const lu=getMatchLineups(f);
-    S.lineupForm={matchId:f.id,side:'home',...JSON.parse(JSON.stringify(lu)),pNum:'',pName:'',pPos:'MID',pRole:'xi',pCap:false};
+    const initSide=perms.canEditHome?'home':'away';
+    S.lineupForm={matchId:f.id,side:initSide,...JSON.parse(JSON.stringify(lu)),pNum:'',pName:'',pPos:'MID',pRole:'xi',pCap:false};
   }
   const lf=S.lineupForm;
+  if(lf.side==='home'&&!perms.canEditHome&&perms.canEditAway)lf.side='away';
+  if(lf.side==='away'&&!perms.canEditAway&&perms.canEditHome)lf.side='home';
   const isAway=lf.side==='away';
   const teamName=isAway?f.a:f.h;
+  const regTeam=isAway?perms.awayTeam:perms.homeTeam;
   const formKey=isAway?'awayFormation':'homeFormation';
   const xiKey=isAway?'awayXI':'homeXI';
   const subKey=isAway?'awaySubs':'homeSubs';
   const imgKey=isAway?'awaySheetImg':'homeSheetImg';
   const formations=['4-3-3','4-2-3-1','4-4-2','3-5-2','3-4-3','5-a-side (1-2-1)','7-a-side (2-3-1)'];
   const allP=getAllPlayers();
+  const teamMemberPlayers=(regTeam&&Array.isArray(regTeam.members))?regTeam.members.map(m=>({n:m.name,pos:m.pos||'MID'})):[];
+  const combinedPool=[...teamMemberPlayers,...allP];
   const existingNames=new Set([...(lf[xiKey]||[]),...(lf[subKey]||[])].map(x=>x.name.toLowerCase()));
-  const quickSuggestions=allP.filter(p=>p.n&&!existingNames.has(p.n.toLowerCase())).slice(0,8);
+  const seenPool=new Set();
+  const quickSuggestions=[];
+  for(const p of combinedPool){
+    const k=(p.n||'').trim().toLowerCase();
+    if(k&&!existingNames.has(k)&&!seenPool.has(k)){
+      seenPool.add(k);
+      quickSuggestions.push(p);
+      if(quickSuggestions.length>=10)break;
+    }
+  }
 
   return `${hdr('Publish Team Sheets')}
-  <div class="note" style="margin-bottom:12px">Publish the Starting XI &amp; Substitutes or upload a photo of the official team sheet for <b>${f.h} vs ${f.a}</b>.</div>
+  <div class="note" style="margin-bottom:12px">
+    ${perms.isOrg?`<b>Organiser Access:</b> You can publish or update the Starting XI &amp; Team Sheets for both <b>${f.h}</b> and <b>${f.a}</b>.`:`<b>Captain / Coach Access (${teamName}):</b> You are recognized as the official Captain/Coach of <b>${teamName}</b>.`}
+  </div>
   <div class="tabs" style="margin-bottom:14px">
-    <button type="button" class="${!isAway?'on':''}" onclick="S.lineupForm.side='home';render()">🏠 ${f.h} (Home)</button>
-    <button type="button" class="${isAway?'on':''}" onclick="S.lineupForm.side='away';render()">✈️ ${f.a} (Away)</button>
+    ${perms.canEditHome
+      ? `<button type="button" class="${!isAway?'on':''}" onclick="S.lineupForm.side='home';render()">🏠 ${f.h} (Home)</button>`
+      : `<button type="button" disabled style="opacity:.45;cursor:not-allowed">🔒 ${f.h} (Captain/Coach Only)</button>`}
+    ${perms.canEditAway
+      ? `<button type="button" class="${isAway?'on':''}" onclick="S.lineupForm.side='away';render()">✈️ ${f.a} (Away)</button>`
+      : `<button type="button" disabled style="opacity:.45;cursor:not-allowed">🔒 ${f.a} (Captain/Coach Only)</button>`}
   </div>
 
   <div class="card" style="margin-bottom:14px;background:var(--surface2)">
@@ -2992,12 +3094,21 @@ SC.editLineups=id=>{
 
 const renderMatchLineupsTab=(f,canEdit)=>{
   const lu=getMatchLineups(f);
+  const perms=getMatchLineupPermissions(f);
   const hasAny=lu.homeXI.length>0||lu.awayXI.length>0||lu.homeSubs.length>0||lu.awaySubs.length>0||lu.homeSheetImg||lu.awaySheetImg;
-  const renderTeamBox=(teamName,formation,xi,subs,sheetImg,side)=>`
+  const renderTeamBox=(teamName,formation,xi,subs,sheetImg,side)=>{
+    const canEditSide=side==='home'?perms.canEditHome:perms.canEditAway;
+    const regTeam=side==='home'?perms.homeTeam:perms.awayTeam;
+    const capLabel=regTeam?(regTeam.captain_name||regTeam.owner_name||'Registered'):'';
+    const coachLabel=regTeam?(regTeam.coach_name||''):'';
+    const metaSub=regTeam
+      ? `Registered Club ✓${capLabel?' · Capt: '+capLabel:''}${coachLabel?' · Coach: '+coachLabel:''}`
+      : `Team not yet registered in app`;
+    return `
     <div class="card" style="margin-bottom:12px">
       <div class="row sp" style="margin-bottom:10px">
-        <div class="row" style="gap:8px">${crest(teamName,34)}<div><div class="b">${teamName}</div><div class="muted small">${side==='home'?'Home Squad':'Away Squad'} · Formation ${formation}</div></div></div>
-        <button type="button" class="btn sm ghost" style="padding:6px 12px;font-size:12px" onclick="openLineupEditor('${f.id}','${side}')">${(xi.length||sheetImg)?'Edit':'+ Add'}</button>
+        <div class="row" style="gap:8px">${crest(teamName,34)}<div><div class="b">${teamName}</div><div class="muted small">${side==='home'?'Home':'Away'} · Formation ${formation}</div><div class="muted" style="font-size:11px;color:${regTeam?'var(--ok)':'var(--muted)'}">${metaSub}</div></div></div>
+        ${canEditSide?`<button type="button" class="btn sm ghost" style="padding:6px 12px;font-size:12px" onclick="openLineupEditor('${f.id}','${side}')">${(xi.length||sheetImg)?'Edit Lineup':'+ Add Lineup'}</button>`:''}
       </div>
       ${sheetImg?`
         <div style="margin-bottom:12px">
@@ -3036,27 +3147,35 @@ const renderMatchLineupsTab=(f,canEdit)=>{
           `).join('')}
         </div>
       `:''}
-      ${(!xi.length&&!subs.length&&!sheetImg)?`<div class="sub small">No team sheet published for ${teamName} yet. Tap <b>+ Add</b> to select players or upload a team sheet photo.</div>`:''}
+      ${(!xi.length&&!subs.length&&!sheetImg)?`<div class="sub small">${canEditSide?`No team sheet published for ${teamName} yet. Tap <b>+ Add Lineup</b> above to select players or upload a team sheet photo.`:`Awaiting official team sheet from ${teamName}'s registered Captain / Coach or the Match Organiser.`}</div>`:''}
     </div>
-  `;
+  `};
 
   if(!hasAny){
     return `<div class="card" style="text-align:center;padding:24px 18px">
       <div style="font-size:30px;margin-bottom:6px">📋</div>
       <div class="b">Lineups &amp; Official Team Sheets</div>
-      <div class="sub small" style="margin:6px 0 16px">Build the Starting XI &amp; Substitutes or upload an image of the official team sheet for <b>${f.h}</b> and <b>${f.a}</b>.</div>
-      <div class="col" style="gap:10px;width:100%">
-        <button type="button" class="btn" style="width:100%" onclick="openLineupEditor('${f.id}','home')">📋 Publish ${f.h} Lineup / Team Sheet</button>
-        <button type="button" class="btn ghost" style="width:100%" onclick="openLineupEditor('${f.id}','away')">📋 Publish ${f.a} Lineup / Team Sheet</button>
-      </div>
+      <div class="sub small" style="margin:6px 0 14px">${perms.canEditAny?`You are authorized to publish the Starting XI &amp; Substitutes or upload the official team sheet photo.`:`<b>${f.h}</b> and <b>${f.a}</b> squad lineups are managed by the Match Organiser and each registered team's Captain or Head Coach. Official team sheets will appear here once published.`}</div>
+      ${perms.canEditAny?`
+        <div class="col" style="gap:10px;width:100%">
+          ${perms.canEditHome?`<button type="button" class="btn" style="width:100%" onclick="openLineupEditor('${f.id}','home')">📋 Publish ${f.h} Lineup / Team Sheet</button>`:''}
+          ${perms.canEditAway?`<button type="button" class="btn ${perms.canEditHome?'ghost':''}" style="width:100%" onclick="openLineupEditor('${f.id}','away')">📋 Publish ${f.a} Lineup / Team Sheet</button>`:''}
+        </div>
+      `:`
+        <div class="note" style="text-align:left">
+          <b>Captain or Coach of ${f.h} or ${f.a}?</b> Your team must be registered in the app under your Captain or Coach account so the system recognizes your permission to edit your team's lineup.
+        </div>
+      `}
     </div>`;
   }
   return `
     ${renderTeamBox(f.h,lu.homeFormation,lu.homeXI,lu.homeSubs,lu.homeSheetImg,'home')}
     ${renderTeamBox(f.a,lu.awayFormation,lu.awayXI,lu.awaySubs,lu.awaySheetImg,'away')}
-    <div class="col" style="gap:10px;margin-top:12px;width:100%">
-      <button type="button" class="btn" style="width:100%" onclick="openLineupEditor('${f.id}','home')">📋 Edit Lineups &amp; Team Sheets</button>
-    </div>
+    ${perms.canEditAny?`
+      <div class="col" style="gap:10px;margin-top:12px;width:100%">
+        <button type="button" class="btn" style="width:100%" onclick="openLineupEditor('${f.id}','${perms.canEditHome?'home':'away'}')">📋 Edit Lineups &amp; Team Sheets</button>
+      </div>
+    `:''}
   `;
 };
 
@@ -3219,11 +3338,70 @@ const startCreateTeam=resetDraft=>{
       tdesc:'',
       tloc:(S.user&&S.user.loc?S.user.loc.split(' ')[0]:'')||'Lekki',
       tfmt:'7-a-side',
-      tlogo:'',
-      tbanner:''
+      trole:'Captain',
+      tcoachName:'',
+      tcoachEmail:'',
+      tcapName:'',
+      tcapEmail:'',
+      tlogo:''
     };
   }
   go('createTeam');
+};
+
+const addPlayerToTeamSquad=teamId=>{
+  const t=findTeam(teamId);
+  if(!t||!isTeamCaptainOrCoach(t)){
+    toast('Only the team Captain or Coach can manage the squad');
+    return;
+  }
+  const nEl=document.getElementById('sq_add_name');
+  const eEl=document.getElementById('sq_add_email');
+  const rEl=document.getElementById('sq_add_role');
+  const pName=(nEl&&nEl.value||'').trim();
+  const pEmail=(eEl&&eEl.value||'').trim().toLowerCase();
+  const pRole=(rEl&&rEl.value)||'Player';
+  if(!pName){toast('Enter player or coach name');return}
+  t.members=Array.isArray(t.members)?t.members:[];
+  if(!t.members.length&&t.owner_name){
+    t.members.push({name:t.owner_name,email:(t.owner_contact||'').toLowerCase(),role:t.coach_name===t.owner_name?'Coach':'Captain'});
+  }
+  const existingIdx=t.members.findIndex(m=>m.name.toLowerCase()===pName.toLowerCase()||(pEmail&&m.email&&m.email.toLowerCase()===pEmail));
+  if(existingIdx>=0){
+    t.members[existingIdx]={name:pName,email:pEmail||t.members[existingIdx].email||'',role:pRole};
+  }else{
+    t.members.push({name:pName,email:pEmail,role:pRole});
+  }
+  if(pRole==='Captain'){
+    t.captain_name=pName;
+    if(pEmail)t.captain_contact=pEmail;
+  }else if(pRole==='Coach'||pRole==='Head Coach'){
+    t.coach_name=pName;
+    if(pEmail)t.coach_contact=pEmail;
+  }
+  t.m=Math.max(1,t.members.length);
+  try{
+    const customTeams=JSON.parse(localStorage.getItem('fc_custom_teams')||'[]');
+    const cIdx=customTeams.findIndex(x=>x.name&&x.name.toLowerCase()===t.name.toLowerCase());
+    if(cIdx>=0)customTeams[cIdx]={...customTeams[cIdx],...t};
+    else customTeams.unshift(t);
+    localStorage.setItem('fc_custom_teams',JSON.stringify(customTeams));
+  }catch(e){}
+  if(window.FCData){
+    FCData.persistLocal();
+    FCData.record('app_events',{},'team_updated',{
+      team_id:t.id,
+      team_name:t.name,
+      captain_name:t.captain_name||t.owner_name||'',
+      captain_contact:t.captain_contact||t.owner_contact||'',
+      coach_name:t.coach_name||'',
+      coach_contact:t.coach_contact||'',
+      members:t.members
+    });
+  }
+  S.showAddSquadMember=false;
+  toast(`${pName} added to ${t.name} as ${pRole}`);
+  render();
 };
 
 SC.community=()=>{
@@ -3261,19 +3439,21 @@ SC.community=()=>{
 
 SC.team=id=>{
  const t=findTeam(id);
+ if(!t&&window.FCData&&FCData.loading){
+   return `<div style="text-align:center;padding-top:150px"><div class="spinner"></div><h1 style="margin-top:24px">Loading team details</h1><p class="sub" style="margin-top:6px">Fetching real-time squad data…</p></div>`;
+ }
  if(!t)return `${hdr('Team Details')}<div class="card" style="text-align:center;padding:32px 16px"><p>Team not found.</p><button class="btn sm" onclick="S.sub.community='Teams';tab('community')">Browse Teams</button></div>`;
- const tTabs=['Squad & Matches','Team Chat'];
- if(!S.sub.teamTab)S.sub.teamTab='Squad & Matches';
+ const isTeamPlayer=isTeamPlayerOrMember(t);
+ const isCapOrCoach=isTeamCaptainOrCoach(t);
+ const tTabs=isTeamPlayer?['Squad & Matches','Team Chat']:['Squad & Matches'];
+ if(!S.sub.teamTab||(!isTeamPlayer&&S.sub.teamTab==='Team Chat'))S.sub.teamTab='Squad & Matches';
  const curTab=S.sub.teamTab;
 
- const heroStyle=t.banner
-   ? `background:linear-gradient(180deg,rgba(0,0,0,0.35) 0%,rgba(0,0,0,0.88) 100%),url('${t.banner}') center/cover no-repeat;min-height:160px;text-align:center;position:relative;border-radius:18px`
-   : `text-align:center`;
  const logoDisplay=t.logo
    ? `<img src="${t.logo}" style="margin:0 auto 10px;width:68px;height:68px;border-radius:20px;object-fit:cover;border:2.5px solid var(--accent);box-shadow:var(--sh-2);display:block">`
    : `<div style="margin:0 auto 8px;width:64px">${crest(t.name,64)}</div>`;
 
- if(curTab==='Team Chat'){
+ if(curTab==='Team Chat'&&isTeamPlayer){
    const msgs=getTeamChatMessages(t.id);
    return `${hdr('Team Chat',`<button class="round" onclick="openShare('team','${t.id}')">${ic('share')}</button>`)}
    ${tabsUI('teamTab',tTabs)}
@@ -3282,19 +3462,18 @@ SC.team=id=>{
        ${t.logo?`<img src="${t.logo}" style="width:36px;height:36px;border-radius:10px;object-fit:cover;border:1px solid var(--accent)">`:crest(t.name,36)}
        <div>
          <b>${t.name}</b>
-         <div class="sub small">${t.loc} · ${t.fmt} · 🔒 Squad Room</div>
+         <div class="sub small">${t.loc} · ${t.fmt} · 🔒 Members-Only Squad Chat</div>
        </div>
      </div>
-     ${t.role?`<span class="tag gold">${t.role}</span>`:''}
+     ${t.role?`<span class="tag gold">${t.role}</span>`:`<span class="tag ok">Squad Player</span>`}
    </div>
    <div class="card" style="min-height:220px;max-height:360px;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:12px;margin-bottom:12px">
-     <!-- Squad notice -->
      <div style="background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:12.5px;line-height:1.4">
        <div class="row sp" style="margin-bottom:3px">
-         <span style="font-weight:700;color:var(--brand)">${t.owner_name||'Team Captain'} <span class="tag sm gold" style="font-size:9.5px;padding:1px 5px">Captain</span></span>
+         <span style="font-weight:700;color:var(--brand)">${t.captain_name||t.owner_name||'Team Captain'} <span class="tag sm gold" style="font-size:9.5px;padding:1px 5px">Captain</span></span>
          <span class="muted" style="font-size:10px">Squad Notice</span>
        </div>
-       <div>Welcome to ${t.name}! Check upcoming match schedules in the Squad tab. Keep active and let us know your availability. ⚽</div>
+       <div>Welcome to ${t.name}! Only players and coaches in ${t.name} can view and message in this private squad chat. ⚽</div>
      </div>
      ${msgs.length===0?`<div class="sub small" style="text-align:center;margin:auto;padding:16px">No squad messages yet. Say hello to your teammates!</div>`:msgs.map(m=>`
        <div style="align-self:${m.isMe?'flex-end':'flex-start'};max-width:82%;background:${m.isMe?'var(--brand)':'var(--surface)'};color:${m.isMe?'#fff':'var(--text)'};border:${m.isMe?'none':'1px solid var(--line)'};border-radius:14px;padding:8px 12px;font-size:13px;line-height:1.4;box-shadow:var(--sh-1)">
@@ -3317,30 +3496,68 @@ SC.team=id=>{
  }
 
  const squadMembers=[];
- if(t.owner_name)squadMembers.push([t.owner_name,'Captain']);
- if(t.role&&S.user&&S.user.name&&S.user.name.toLowerCase()!==(t.owner_name||'').toLowerCase()){
-   squadMembers.push([S.user.name,t.role]);
+ const seenMembers=new Set();
+ const pushMember=(nm,rl)=>{
+   const clean=(nm||'').trim();
+   if(!clean||seenMembers.has(clean.toLowerCase()))return;
+   seenMembers.add(clean.toLowerCase());
+   squadMembers.push([clean,rl]);
+ };
+ if(t.captain_name)pushMember(t.captain_name,'Captain');
+ if(t.coach_name)pushMember(t.coach_name,'Head Coach');
+ if(t.owner_name)pushMember(t.owner_name,t.role==='Coach'?'Head Coach':'Captain');
+ if(Array.isArray(t.members)){
+   t.members.forEach(m=>pushMember(m.name,m.role||'Player'));
  }
- if(squadMembers.length===0)squadMembers.push(['Team Captain','Captain']);
- const tUpcoming=fixtures.filter(f=>(f.h===t.name||f.a===t.name)&&f.s!=='Completed');
- const tHistory=fixtures.filter(f=>(f.h===t.name||f.a===t.name)&&f.s==='Completed');
+ if(isTeamPlayer&&S.user&&S.user.name){
+   pushMember(S.user.name,t.role||'Player');
+ }
+ if(squadMembers.length===0)pushMember('Team Captain','Captain');
+
+ fixtures.forEach(f=>getEffectiveMatchStatus(f));
+ const tUpcoming=fixtures.filter(f=>((f.h||'').toLowerCase()===t.name.toLowerCase()||(f.a||'').toLowerCase()===t.name.toLowerCase())&&f.s!=='Completed');
+ const tHistory=fixtures.filter(f=>((f.h||'').toLowerCase()===t.name.toLowerCase()||(f.a||'').toLowerCase()===t.name.toLowerCase())&&f.s==='Completed');
 
  return `${hdr('Team',`<button class="round" onclick="openShare('team','${t.id}')">${ic('share')}</button>`)}
- ${tabsUI('teamTab',tTabs)}
- <div class="hero" style="${heroStyle}">
+ ${tTabs.length>1?tabsUI('teamTab',tTabs):''}
+ <div class="hero" style="text-align:center">
    ${logoDisplay}
    <div style="font-size:21px;font-weight:800">${t.name}</div>
-   <div class="sub">${t.loc} · ${t.fmt} · ${t.m} member${t.m>1?'s':''}</div>
+   <div class="sub">${t.loc} · ${t.fmt} · ${Math.max(t.m||1,squadMembers.length)} member${Math.max(t.m||1,squadMembers.length)>1?'s':''}</div>
+   <div class="row" style="justify-content:center;gap:6px;margin-top:6px;flex-wrap:wrap">
+     ${(t.captain_name||t.owner_name)?`<span class="tag gold">Captain: ${t.captain_name||t.owner_name}</span>`:''}
+     ${t.coach_name?`<span class="tag ok">Coach: ${t.coach_name}</span>`:''}
+   </div>
    ${t.desc?`<div class="small" style="margin-top:8px;color:rgba(255,255,255,0.9);max-width:320px;margin-left:auto;margin-right:auto;line-height:1.4">${t.desc}</div>`:''}
    <div class="col" style="margin-top:14px">
-     <button class="btn gold sm" onclick="if(${!!t.role}){openShare('team','${t.id}')}else{S.followed['t${t.id}']=!S.followed['t${t.id}'];render()}">${t.role?'Invite players':S.followed['t'+t.id]?'Following':'Follow team'}</button>
+     <button class="btn gold sm" onclick="if(${isTeamPlayer}){openShare('team','${t.id}')}else{S.followed['t${t.id}']=!S.followed['t${t.id}'];render()}">${isTeamPlayer?'Invite players':S.followed['t'+t.id]?'Following':'Follow team'}</button>
      <button class="btn sm ghost" style="background:rgba(255,255,255,.14);color:#fff" onclick="openShare('team','${t.id}')">${ic('share')}Share team</button>
    </div>
  </div>
- <h2 class="sec">Members <span class="small muted">Tap to view FIFA card</span></h2><div class="list">${squadMembers.map(m=>{const c=getPlayerFifaCard({n:m[0]});const safeM=m[0].replace(/'/g,"\\'");return `<div class="card row" style="cursor:pointer" onclick="go('player',${m[0]===(S.user.name||'You')?'null':`'${safeM}'`})"><div class="fc-mini-badge ${c.theme&&c.theme!=='epic'?'theme-'+c.theme:''}" style="width:38px;height:44px"><b style="font-size:14px">${c.ovr}</b><small style="font-size:8.5px">${c.posCode}</small></div><b class="grow">${m[0]}</b><span class="tag">${m[1]}</span></div>`}).join('')}</div>
+ <div class="row sp" style="margin-top:16px;margin-bottom:8px">
+   <h2 class="sec" style="margin:0">Squad &amp; Leadership <span class="small muted">(${squadMembers.length})</span></h2>
+   ${isCapOrCoach?`<button type="button" class="btn sm ghost" style="padding:5px 10px;font-size:11.5px" onclick="S.showAddSquadMember=!S.showAddSquadMember;render()">${ic('plus')}${S.showAddSquadMember?'Close':'Add Player / Coach'}</button>`:''}
+ </div>
+ ${isCapOrCoach&&S.showAddSquadMember?`
+   <div class="card" style="margin-bottom:12px;background:var(--surface2);border:1px solid var(--brand)">
+     <div class="b small" style="margin-bottom:6px">Add Squad Player, Captain, or Coach</div>
+     <div class="sub small" style="margin-bottom:10px">Added members gain access to <b>${t.name}'s</b> private Team Chat and matchday lineups.</div>
+     <div class="field">Full Name<input id="sq_add_name" placeholder="e.g. David Obasogie"></div>
+     <div class="field">Account Email (so system recognizes their account)<input id="sq_add_email" type="email" placeholder="e.g. player@gmail.com"></div>
+     <div class="field">Role in Team
+       <select id="sq_add_role">
+         <option value="Player">Squad Player</option>
+         <option value="Captain">Team Captain</option>
+         <option value="Head Coach">Head Coach</option>
+       </select>
+     </div>
+     <button type="button" class="btn sm" style="width:100%" onclick="addPlayerToTeamSquad('${t.id}')">Save to ${t.name} Squad</button>
+   </div>
+ `:''}
+ <div class="list">${squadMembers.map(m=>{const c=getPlayerFifaCard({n:m[0]});const safeM=m[0].replace(/'/g,"\\'");return `<div class="card row" style="cursor:pointer" onclick="go('player',${m[0]===(S.user.name||'You')?'null':`'${safeM}'`})"><div class="fc-mini-badge ${c.theme&&c.theme!=='epic'?'theme-'+c.theme:''}" style="width:38px;height:44px"><b style="font-size:14px">${c.ovr}</b><small style="font-size:8.5px">${c.posCode}</small></div><b class="grow">${m[0]}</b><span class="tag ${m[1].includes('Captain')?'gold':m[1].includes('Coach')?'ok':''}">${m[1]}</span></div>`}).join('')}</div>
  <h2 class="sec">Upcoming matches</h2>${tUpcoming.length?`<div class="list">${tUpcoming.map(matchRow).join('')}</div>`:`<div class="card small muted" style="text-align:center;padding:16px">No upcoming fixtures scheduled for ${t.name} yet.</div>`}
  <h2 class="sec">Match history</h2>${tHistory.length?`<div class="list">${tHistory.map(matchRow).join('')}</div>`:`<div class="card small muted" style="text-align:center;padding:16px">No completed matches recorded yet.</div>`}
- ${t.role?'':`<button class="btn ghost" style="margin-top:14px" onclick="showModal({title:'Join Request Sent!',sub:'The team captain will review your request to join '+t.name+'.',meta:[['Team','${t.name}'],['Location','${t.loc}'],['Format','${t.fmt}']],primary:'Done'})">Request to join</button>`}<div style="text-align:center;margin-top:10px"><a class="small muted" style="cursor:pointer" onclick="showModal({title:'Report Submitted',sub:'Thank you. Our moderation team will review this team profile (PRD §15.5).',primary:'Close'})">Report team</a></div>`};
+ ${isTeamPlayer?'':`<button class="btn ghost" style="margin-top:14px" onclick="showModal({title:'Join Request Sent!',sub:'The team captain/coach will review your request to join '+t.name+'. Once added to the squad, you will unlock access to the private squad chat.',meta:[['Team','${t.name}'],['Location','${t.loc}'],['Format','${t.fmt}']],primary:'Done'})">Request to join squad</button>`}<div style="text-align:center;margin-top:10px"><a class="small muted" style="cursor:pointer" onclick="showModal({title:'Report Submitted',sub:'Thank you. Our moderation team will review this team profile (PRD §15.5).',primary:'Close'})">Report team</a></div>`};
 
 SC.createTeam=()=>{
  S.form=S.form||{};
@@ -3349,27 +3566,7 @@ SC.createTeam=()=>{
  if(f.tdesc===undefined)f.tdesc='';
  if(!f.tloc)f.tloc=(S.user&&S.user.loc?S.user.loc.split(' ')[0]:'')||'Lekki';
  if(!f.tfmt)f.tfmt='7-a-side';
-
- const bannerUI=f.tbanner ? `
-   <div style="position:relative;height:120px;border-radius:14px;overflow:hidden;background:url('${f.tbanner}') center/cover no-repeat;margin-bottom:14px;border:1px solid var(--line);box-shadow:var(--sh-1)">
-     <div style="position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,0.15) 0%,rgba(0,0,0,0.7) 100%)"></div>
-     <span class="tag ok" style="position:absolute;top:8px;left:8px;font-size:11px">${ic('check')} Cover Banner</span>
-     <div style="position:absolute;bottom:8px;right:8px;display:flex;gap:6px">
-       <label class="btn sm" style="cursor:pointer;margin:0;padding:0 10px;height:28px;line-height:28px;font-size:11px;background:rgba(0,0,0,0.65);color:#fff;border:1px solid rgba(255,255,255,0.3)">
-         Change
-         <input type="file" accept="image/*" style="display:none" onchange="handleTeamBannerUpload(this)">
-       </label>
-       <button type="button" class="btn sm" style="cursor:pointer;margin:0;padding:0 8px;height:28px;line-height:28px;font-size:12px;background:rgba(220,38,38,0.85);color:#fff;border:none" onclick="removeTeamBanner()">✕</button>
-     </div>
-   </div>
- ` : `
-   <label class="card" style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:95px;border:1.5px dashed var(--line);background:var(--surface2);border-radius:14px;cursor:pointer;margin-bottom:14px;text-align:center">
-     <span style="font-size:22px;margin-bottom:4px">🖼️</span>
-     <span class="b small">Upload Team Cover Banner</span>
-     <span class="sub" style="font-size:11px">Widescreen squad photo or stadium background (PNG, JPG)</span>
-     <input type="file" accept="image/*" style="display:none" onchange="handleTeamBannerUpload(this)">
-   </label>
- `;
+ if(!f.trole)f.trole='Captain';
 
  const logoUI=f.tlogo ? `
    <div class="row" style="align-items:center;gap:14px;margin-bottom:16px;padding:10px 14px;background:var(--surface2);border-radius:14px;border:1px solid var(--line)">
@@ -3401,28 +3598,55 @@ SC.createTeam=()=>{
  return `${hdr('Create team')}
  ${DraftManager.banner('team')}
  <div class="note" style="margin-bottom:14px">
-   <b>Build Your Squad:</b> Create your team profile with an official logo and cover banner. You'll be registered as Owner &amp; Captain.
+   <b>Register Your Team:</b> Upload your team logo and register as the official <b>Captain</b> or <b>Head Coach</b>. The system recognizes registered Captains and Coaches to manage official matchday lineups and squad chats.
  </div>
 
- ${bannerUI}
  ${logoUI}
 
  <div class="field">Team name
-   <input value="${f.tname||''}" oninput="S.form.tname=this.value;DraftManager.save('team',S.form)" placeholder="e.g. Lekki Lions, Victoria Island FC, Ipaja Warriors">
+   <input value="${f.tname||''}" oninput="S.form.tname=this.value;DraftManager.save('team',S.form)" placeholder="e.g. Reality FA, Lekki Lions, Victoria Island FC">
  </div>
+ <div class="row">
+   <div class="field grow">Your Role in Team
+     <select onchange="S.form.trole=this.value;DraftManager.save('team',S.form);render()">
+       <option value="Captain" ${f.trole==='Captain'?'selected':''}>Team Captain</option>
+       <option value="Head Coach" ${f.trole==='Head Coach'?'selected':''}>Head Coach</option>
+       <option value="Captain & Coach" ${f.trole==='Captain & Coach'?'selected':''}>Captain &amp; Coach</option>
+     </select>
+   </div>
+   <div class="field grow">Preferred format
+     <select onchange="S.form.tfmt=this.value;DraftManager.save('team',S.form)">
+       <option ${f.tfmt==='7-a-side'?'selected':''}>7-a-side</option>
+       <option ${f.tfmt==='5-a-side'?'selected':''}>5-a-side</option>
+       <option ${f.tfmt==='9-a-side'?'selected':''}>9-a-side</option>
+       <option ${f.tfmt==='11-a-side'?'selected':''}>11-a-side</option>
+     </select>
+   </div>
+ </div>
+ ${f.trole==='Captain'?`
+   <div class="row">
+     <div class="field grow">Head Coach Name (optional)
+       <input value="${f.tcoachName||''}" oninput="S.form.tcoachName=this.value;DraftManager.save('team',S.form)" placeholder="e.g. Coach Tunde">
+     </div>
+     <div class="field grow">Coach Email (optional)
+       <input type="email" value="${f.tcoachEmail||''}" oninput="S.form.tcoachEmail=this.value;DraftManager.save('team',S.form)" placeholder="coach@gmail.com">
+     </div>
+   </div>
+ `:f.trole==='Head Coach'?`
+   <div class="row">
+     <div class="field grow">Team Captain Name (optional)
+       <input value="${f.tcapName||''}" oninput="S.form.tcapName=this.value;DraftManager.save('team',S.form)" placeholder="e.g. David Obasogie">
+     </div>
+     <div class="field grow">Captain Email (optional)
+       <input type="email" value="${f.tcapEmail||''}" oninput="S.form.tcapEmail=this.value;DraftManager.save('team',S.form)" placeholder="captain@gmail.com">
+     </div>
+   </div>
+ `:''}
  <div class="field">Description &amp; Bio
    <textarea rows="2" style="width:100%;box-sizing:border-box;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--text);font-size:13px;outline:none;font-family:inherit;resize:vertical;line-height:1.4" oninput="S.form.tdesc=this.value;DraftManager.save('team',S.form)" placeholder="e.g. Competitive grassroots football club based in Lekki. Welcoming passionate players.">${f.tdesc||''}</textarea>
  </div>
  <div class="field">Home Location / Area
    <input value="${f.tloc||''}" oninput="S.form.tloc=this.value;DraftManager.save('team',S.form)" placeholder="e.g. Lekki, Surulere, Ikeja, Yaba, Iyana Ipaja">
- </div>
- <div class="field">Preferred football format
-   <select onchange="S.form.tfmt=this.value;DraftManager.save('team',S.form)">
-     <option ${f.tfmt==='7-a-side'?'selected':''}>7-a-side</option>
-     <option ${f.tfmt==='5-a-side'?'selected':''}>5-a-side</option>
-     <option ${f.tfmt==='9-a-side'?'selected':''}>9-a-side</option>
-     <option ${f.tfmt==='11-a-side'?'selected':''}>11-a-side</option>
-   </select>
  </div>
  <div class="opt" style="margin-bottom:16px" onclick="flipTog('tv',true,event);DraftManager.save('team',S.form)">
    <div class="grow">
@@ -3444,6 +3668,21 @@ function createNewTeam(){
    toast('Please enter a team name');
    return;
  }
+ const myName=(S.user&&S.user.name)||'Team Creator';
+ const myEmail=currentUserEmail()||(S.user&&S.user.email)||'';
+ const myRole=f.trole||'Captain';
+ const capName=myRole==='Head Coach'?((f.tcapName||'').trim()):myName;
+ const capEmail=myRole==='Head Coach'?((f.tcapEmail||'').trim().toLowerCase()):myEmail;
+ const coachName=myRole==='Head Coach'||myRole==='Captain & Coach'?myName:((f.tcoachName||'').trim());
+ const coachEmail=myRole==='Head Coach'||myRole==='Captain & Coach'?myEmail:((f.tcoachEmail||'').trim().toLowerCase());
+ const initialMembers=[{name:myName,email:myEmail,role:myRole}];
+ if(capName&&capName.toLowerCase()!==myName.toLowerCase()){
+   initialMembers.push({name:capName,email:capEmail,role:'Captain'});
+ }
+ if(coachName&&coachName.toLowerCase()!==myName.toLowerCase()){
+   initialMembers.push({name:coachName,email:coachEmail,role:'Head Coach'});
+ }
+
  const t={
    id:newId,
    name:teamName,
@@ -3451,9 +3690,15 @@ function createNewTeam(){
    fmt:f.tfmt||'7-a-side',
    desc:f.tdesc||'',
    logo:f.tlogo||'',
-   banner:f.tbanner||'',
-   m:1,
-   role:'Owner',
+   m:initialMembers.length,
+   owner_name:myName,
+   owner_contact:myEmail,
+   captain_name:capName,
+   captain_contact:capEmail,
+   coach_name:coachName,
+   coach_contact:coachEmail,
+   members:initialMembers,
+   role:myRole,
    isCustom:true
  };
  teams.unshift(t);
@@ -3472,33 +3717,38 @@ function createNewTeam(){
      team_name:t.name,
      location:t.loc,
      format:t.fmt,
-     owner_name:S.user.name||'Player',
-     owner_contact:currentUserEmail()||S.user.email||''
+     owner_name:myName,
+     owner_contact:myEmail
    },'team_created',{
      team_id:t.id,
      team_name:t.name,
      location:t.loc,
      format:t.fmt,
-     owner_name:S.user.name||'Player',
-     owner_contact:currentUserEmail()||S.user.email||'',
+     owner_name:myName,
+     owner_contact:myEmail,
+     creator_role:myRole,
+     captain_name:capName,
+     captain_contact:capEmail,
+     coach_name:coachName,
+     coach_contact:coachEmail,
+     members:initialMembers,
      description:t.desc,
-     logo:t.logo,
-     banner:t.banner
+     logo:t.logo
    });
  }
  DraftManager.clear('team');
  replaceTop('team',t.id);
  showModal({
-   title:'Team Created! 🛡️',
-   sub:'You are now the Owner & Captain of '+t.name+'. Invite players to build your squad.',
+   title:'Team Registered! 🛡️',
+   sub:`You are registered as the official ${myRole} of ${t.name}. You can now manage your squad, access the private Team Chat, and publish official matchday lineups.`,
    meta:[
      ['Team',t.name],
      ['Location',t.loc],
      ['Format',t.fmt],
-     ['Your Role','Owner & Captain'],
-     ['Badge / Cover',t.logo&&t.banner?'Logo & Banner Added':t.logo?'Custom Logo':t.banner?'Custom Banner':'Default Badge']
+     ['Your Role',myRole],
+     ['Team Crest',t.logo?'Custom Logo Uploaded ✓':'Default Crest']
    ],
-   primary:'Invite Players',
+   primary:'Invite Squad Players',
    primaryFn:()=>openShare('team',t.id),
    secondary:'View Team Profile'
  });
@@ -5142,10 +5392,37 @@ async function submitSignIn(){
     render();
   }
 }
-function submitPasswordReset(){
+async function submitPasswordReset(){
+  if(S.authBusy)return;
+  const em=(S.user.email||'').trim().toLowerCase();
+  if(!em||!em.includes('@')){
+    S.authErr='Enter your account email address above first so we can send your password reset link.';
+    render();
+    return;
+  }
+  S.authBusy=true;
   S.authErr=null;
-  S.resetForm={email:(S.user.email||'').trim(),newPass:'',confirmPass:'',show1:false,show2:false};
-  go('resetPassword');
+  render();
+  let res={ok:true};
+  if(window.FCData&&FCData.authResetPassword){
+    res=await FCData.authResetPassword(em);
+  }
+  S.authBusy=false;
+  render();
+  if(res.ok){
+    showModal({
+      title:'Reset Link Sent to Your Email ✉️',
+      sub:`We sent a password reset link to ${em}. When you click the link in your email, it will open the "Set Your New Password" screen so you can choose your new password.`,
+      meta:[
+        ['Sent To',em],
+        ['Next Step','Click the reset link in your email inbox']
+      ],
+      primary:'Got It'
+    });
+  }else{
+    S.authErr=res.error||'Could not send reset email right now. Please try again.';
+    render();
+  }
 }
 SC.resetPassword=()=>{
   S.resetForm=S.resetForm||{email:(S.user.email||'').trim(),newPass:'',confirmPass:'',show1:false,show2:false};
