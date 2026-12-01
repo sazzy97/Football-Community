@@ -18,6 +18,16 @@ function normalizeSupabaseUrl(url) {
   return url.replace(/\/+$/, '');
 }
 
+function getLiveAppBaseUrl() {
+  try {
+    if (window.location && window.location.protocol === 'https:' && !window.location.hostname.includes('localhost')) {
+      const cleanPath = (window.location.pathname || '').replace(/\/index\.html$/i, '').replace(/\/+$/, '');
+      return window.location.origin + cleanPath;
+    }
+  } catch (e) {}
+  return 'https://football-culture.vercel.app';
+}
+
 function decodeJwtEmail(token) {
   try {
     if (!token || typeof token !== 'string' || token.split('.').length < 2) return '';
@@ -324,7 +334,7 @@ const FCData = {
                     <div style="font-size:14px;color:#B8F34A;margin-top:4px;">Primary Playing Area: <strong>${loc}</strong></div>
                   </div>
                   <div style="text-align:center;margin:28px 0 16px;">
-                    <a href="https://football-community-two.vercel.app" style="display:inline-block;background:#B8F34A;color:#0B0E14;padding:14px 28px;border-radius:10px;font-weight:700;text-decoration:none;font-size:15px;">Launch Football Community</a>
+                    <a href="${getLiveAppBaseUrl()}" style="display:inline-block;background:#B8F34A;color:#0B0E14;padding:14px 28px;border-radius:10px;font-weight:700;text-decoration:none;font-size:15px;">Launch Football Community</a>
                   </div>
                 </div>
               </div>`
@@ -344,7 +354,7 @@ const FCData = {
           _subject: '⚽ Welcome to Football Community! Your Account is Live',
           name: safeName,
           email: safeEmail,
-          message: `Welcome to Football Community, ${safeName}! Your unified football account is confirmed (${safeEmail}). Explore pitches, tournaments, and open games in Lagos at https://football-community-two.vercel.app`,
+          message: `Welcome to Football Community, ${safeName}! Your unified football account is confirmed (${safeEmail}). Explore pitches, tournaments, and open games in Lagos at ${getLiveAppBaseUrl()}`,
           _template: 'table'
         })
       }).catch(() => {});
@@ -614,11 +624,8 @@ const FCData = {
     }
     const baseUrl = this.cfg.supabaseUrl.replace(/\/+$/, '');
     const resetToken = 'rst_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
-    const appOrigin =
-      window.location.protocol === 'https:' && !window.location.hostname.includes('localhost')
-        ? window.location.origin
-        : 'https://football-community-two.vercel.app';
-    // Exact origin matches Supabase Site URL (and appends #access_token=...&type=recovery automatically)
+    const appOrigin = getLiveAppBaseUrl();
+    // Exact live base URL matches Supabase Site URL (and appends #access_token=...&type=recovery automatically)
     const redirectUrl = appOrigin;
     const directResetUrl = `${appOrigin}/?reset=${encodeURIComponent(resetToken)}&email=${encodeURIComponent(cleanEmail)}`;
 
@@ -2001,7 +2008,7 @@ const FCData = {
         }
       });
       navigator.serviceWorker
-        .register('./sw.js?v=25', { updateViaCache: 'none' })
+        .register('./sw.js?v=26', { updateViaCache: 'none' })
         .then((reg) => {
           this.swReady = true;
           if (reg && typeof reg.update === 'function') reg.update();
@@ -2771,7 +2778,7 @@ SC.admin = () => {
   } else if (k === 'Cloud Keys') {
     const targetEmail = (window.S && S.authUser && S.authUser.email) || (window.S && S.user && S.user.email) || '';
     content = `
-      <div class="note" style="margin-bottom:14px">Enter your project keys from <b>supabase.com/dashboard</b>, <b>posthog.com</b>, and <b>resend.com</b> for automated Gmail delivery.<br><br><b>⚠️ Important for Password Reset &amp; Confirmation Emails:</b> In your Supabase Dashboard → <b>Authentication → URL Configuration</b>, set <b>Site URL</b> to <code>https://football-community-two.vercel.app</code> and add <code>https://football-community-two.vercel.app/**</code> under <b>Redirect URLs</b> so email links open your live app instead of localhost.</div>
+      <div class="note" style="margin-bottom:14px">Enter your project keys from <b>supabase.com/dashboard</b>, <b>posthog.com</b>, and <b>resend.com</b> for automated Gmail delivery.<br><br><b>⚠️ Important for Password Reset &amp; Confirmation Emails:</b> In your Supabase Dashboard → <b>Authentication → URL Configuration</b>, set <b>Site URL</b> to <code>${getLiveAppBaseUrl()}</code> and add <code>${getLiveAppBaseUrl()}/**</code> under <b>Redirect URLs</b> so email links open your live app instead of localhost.</div>
       <div class="field">Supabase Project URL<input id="cfg_sb_url" value="${FCData.cfg.supabaseUrl}" placeholder="https://xyzcompany.supabase.co"></div>
       <div class="field">Supabase Anon Public Key<input id="cfg_sb_key" value="${FCData.cfg.supabaseKey}" placeholder="sb_publishable_..."></div>
       <div class="field">PostHog Project API Key<input id="cfg_ph_key" value="${FCData.cfg.posthogKey}" placeholder="phc_xxxxxxxxxxxxxxxxxxxxxxxx"></div>
