@@ -345,22 +345,7 @@ const FCData = {
       }
     }
 
-    // 2. Direct dispatch to user email via FormSubmit webhook endpoint
-    try {
-      await fetch(`https://formsubmit.co/ajax/${encodeURIComponent(safeEmail)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({
-          _subject: '⚽ Welcome to Football Community! Your Account is Live',
-          name: safeName,
-          email: safeEmail,
-          message: `Welcome to Football Community, ${safeName}! Your unified football account is confirmed (${safeEmail}). Explore pitches, tournaments, and open games in Lagos at ${getLiveAppBaseUrl()}`,
-          _template: 'table'
-        })
-      }).catch(() => {});
-    } catch (e) {}
-
-    // 3. Log event in app_events
+    // 2. Log event in app_events (Supabase Auth natively sends the Welcome & Confirm email)
     this.record('app_events', {}, 'welcome_email_sent', {
       recipient_email: safeEmail,
       recipient_name: safeName,
@@ -372,8 +357,9 @@ const FCData = {
   async authSignUp(email, password, profileMeta = {}) {
     if (!this.isSupabaseConfigured()) return { ok: false, error: 'Cloud database not configured.' };
     const baseUrl = this.cfg.supabaseUrl.replace(/\/+$/, '');
+    const redirectUrl = getLiveAppBaseUrl();
     try {
-      const res = await fetch(`${baseUrl}/auth/v1/signup`, {
+      const res = await fetch(`${baseUrl}/auth/v1/signup?redirect_to=${encodeURIComponent(redirectUrl)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', apikey: this.cfg.supabaseKey },
         body: JSON.stringify({ email, password, data: profileMeta })
@@ -2008,7 +1994,7 @@ const FCData = {
         }
       });
       navigator.serviceWorker
-        .register('./sw.js?v=26', { updateViaCache: 'none' })
+        .register('./sw.js?v=27', { updateViaCache: 'none' })
         .then((reg) => {
           this.swReady = true;
           if (reg && typeof reg.update === 'function') reg.update();
