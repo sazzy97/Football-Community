@@ -5577,9 +5577,15 @@ async function submitNewPassword(){
   });
 }
 const confirmSignOut=()=>showModal({title:'Sign out?',sub:'You will sign out of this account on this device. Your games, tickets, and profile remain safely saved in the cloud.',icon:'logout',tone:'warn',danger:true,primary:'Yes, sign out',secondary:'Cancel',primaryFn:()=>{if(window.FCData&&FCData.authSignOut){FCData.authSignOut()}else{S.authUser=null;S.stack=[{s:'signin'}];S.tab='home'}}});
+try{
+  const _h=window.location.hash||'',_s=window.location.search||'';
+  if(_h.includes('type=recovery')||_s.includes('type=recovery')||_s.includes('reset=')){
+    S.stack=[{s:'resetPassword'}];
+  }
+}catch(e){}
 setTheme('light');
 render();
 </script>
-<script src="fc-data.js?v=24"></script>
+<script src="fc-data.js?v=25"></script>
 </body>
 </html>

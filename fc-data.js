@@ -18,6 +18,25 @@ function normalizeSupabaseUrl(url) {
   return url.replace(/\/+$/, '');
 }
 
+function decodeJwtEmail(token) {
+  try {
+    if (!token || typeof token !== 'string' || token.split('.').length < 2) return '';
+    const base64Url = token.split('.')[1];
+    const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+    const jsonPayload = decodeURIComponent(
+      atob(padded)
+        .split('')
+        .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
+        .join('')
+    );
+    const parsed = JSON.parse(jsonPayload);
+    return parsed && parsed.email ? String(parsed.email).trim().toLowerCase() : '';
+  } catch (e) {
+    return '';
+  }
+}
+
 const FCData = {
   cfg: { ...DEFAULT_FC_CONFIG },
   db: {
@@ -223,8 +242,10 @@ const FCData = {
     }
     S.user.pass = '';
 
-    // Returning signed-in users go straight to Home if no deep link
-    if (isBootRestore && S.stack.length === 1 && S.stack[0].s === 'welcome' && !window.location.search) {
+    // Returning signed-in users go straight to Home if no deep link or auth callback hash
+    const rawHash = (window.location && window.location.hash) || '';
+    const hasAuthHash = rawHash.includes('type=recovery') || rawHash.includes('error=') || rawHash.includes('access_token=');
+    if (isBootRestore && S.stack.length === 1 && S.stack[0].s === 'welcome' && !window.location.search && !hasAuthHash) {
       S.stack = [];
       S.tab = 'home';
     }
@@ -427,7 +448,7 @@ const FCData = {
 
     if (this.isSupabaseConfigured() && token) {
       try {
-        await fetch(`${baseUrl}/auth/v1/user`, {
+        const putRes = await fetch(`${baseUrl}/auth/v1/user`, {
           method: 'PUT',
           headers: {
             'Content-Type': 'application/json',
@@ -436,6 +457,13 @@ const FCData = {
           },
           body: JSON.stringify({ password: newPassword })
         });
+        if (!putRes.ok) {
+          const errData = await putRes.json().catch(() => ({}));
+          const errMsg = errData.msg || errData.error_description || errData.message || '';
+          if (errMsg && errMsg.toLowerCase().includes('same as the old')) {
+            return { ok: false, error: 'New password must be different from your previous password.' };
+          }
+        }
       } catch (e) {}
       this.recoveryToken = null;
     }
@@ -586,14 +614,16 @@ const FCData = {
     }
     const baseUrl = this.cfg.supabaseUrl.replace(/\/+$/, '');
     const resetToken = 'rst_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
-    const originBase =
+    const appOrigin =
       window.location.protocol === 'https:' && !window.location.hostname.includes('localhost')
-        ? window.location.origin + window.location.pathname
-        : 'https://football-community-two.vercel.app/';
-    const redirectUrl = `${originBase.replace(/\/?$/, '/')}?reset=${encodeURIComponent(resetToken)}&email=${encodeURIComponent(cleanEmail)}`;
+        ? window.location.origin
+        : 'https://football-community-two.vercel.app';
+    // Exact origin matches Supabase Site URL (and appends #access_token=...&type=recovery automatically)
+    const redirectUrl = appOrigin;
+    const directResetUrl = `${appOrigin}/?reset=${encodeURIComponent(resetToken)}&email=${encodeURIComponent(cleanEmail)}`;
 
     try {
-      // 1. Trigger Supabase Auth recovery email with redirect_to in query string & body
+      // 1. Trigger Supabase Auth recovery email with redirect_to matching live Site URL
       const res = await fetch(`${baseUrl}/auth/v1/recover?redirect_to=${encodeURIComponent(redirectUrl)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', apikey: this.cfg.supabaseKey },
@@ -620,8 +650,8 @@ const FCData = {
             html: `<div style="font-family:sans-serif;max-width:520px;margin:0 auto;padding:24px;background:#0B0E14;color:#fff;border-radius:16px">
               <h2 style="margin:0 0 12px;color:#B8F34A">Football Community Password Reset</h2>
               <p style="color:#94A3B8;line-height:1.6">Click the button below to open the <b>Set Your New Password</b> screen and choose a new password for your account (${cleanEmail}):</p>
-              <div style="margin:24px 0"><a href="${redirectUrl}" style="display:inline-block;background:#B8F34A;color:#0B0E14;padding:12px 24px;border-radius:10px;font-weight:700;text-decoration:none">Set Your New Password →</a></div>
-              <p style="font-size:12px;color:#64748B">Or copy this link: ${redirectUrl}</p>
+              <div style="margin:24px 0"><a href="${directResetUrl}" style="display:inline-block;background:#B8F34A;color:#0B0E14;padding:12px 24px;border-radius:10px;font-weight:700;text-decoration:none">Set Your New Password →</a></div>
+              <p style="font-size:12px;color:#64748B">Or copy this link: ${directResetUrl}</p>
             </div>`
           })
         }).catch(() => {});
@@ -631,14 +661,14 @@ const FCData = {
       this.record('app_events', {}, 'password_reset_requested', {
         email: cleanEmail,
         reset_token: resetToken,
-        redirect_url: redirectUrl
+        redirect_url: directResetUrl
       });
 
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
         return { ok: false, error: d.msg || d.error_description || 'Could not send reset email.' };
       }
-      return { ok: true, redirectUrl };
+      return { ok: true, redirectUrl: directResetUrl };
     } catch (e) {
       return { ok: false, error: 'Network error sending reset link.' };
     }
@@ -1971,13 +2001,16 @@ const FCData = {
         }
       });
       navigator.serviceWorker
-        .register('./sw.js?v=22', { updateViaCache: 'none' })
+        .register('./sw.js?v=25', { updateViaCache: 'none' })
         .then((reg) => {
           this.swReady = true;
           if (reg && typeof reg.update === 'function') reg.update();
         })
         .catch(() => {});
     }
+    window.addEventListener('hashchange', () => {
+      this.handleUrlDeepLinks();
+    });
     window.addEventListener('beforeinstallprompt', (e) => {
       e.preventDefault();
       window.deferredPWAPrompt = e;
@@ -1988,16 +2021,48 @@ const FCData = {
     try {
       const hash = window.location.hash || '';
       const params = new URLSearchParams(window.location.search);
+      const hashParams = new URLSearchParams(hash.replace(/^#/, ''));
 
-      // 0. Check for password recovery redirect (#access_token=...&type=recovery or ?reset=...)
-      if (hash.includes('type=recovery') || hash.includes('access_token=') || params.get('type') === 'recovery' || params.has('reset')) {
-        const hashParams = new URLSearchParams(hash.replace(/^#/, ''));
+      // 0a. Handle expired or invalid Supabase email links gracefully
+      const authError = hashParams.get('error') || params.get('error') || '';
+      const authErrorDesc = hashParams.get('error_description') || params.get('error_description') || '';
+      if (authError) {
+        if (window.history && window.history.replaceState) {
+          window.history.replaceState({}, document.title || 'Football Community', window.location.pathname || '/');
+        }
+        if (window.S) {
+          S.authErr =
+            authErrorDesc.replace(/\+/g, ' ') ||
+            'This email link has expired or was already used. Enter your email below and tap "Reset it" for a fresh link.';
+          S.stack = [{ s: 'signin' }];
+        }
+        if (typeof render === 'function') render();
+        return;
+      }
+
+      // 0b. Check for password recovery redirect (#access_token=...&type=recovery, ?token_hash=...&type=recovery, or ?reset=...)
+      const linkType = hashParams.get('type') || params.get('type') || '';
+      const tokenHash = params.get('token_hash') || hashParams.get('token_hash') || '';
+      if (linkType === 'recovery' || params.has('reset')) {
         const recToken = hashParams.get('access_token') || params.get('access_token') || '';
-        const recEmail = (params.get('email') || hashParams.get('email') || (window.S && S.user && S.user.email) || '').trim();
+        const jwtEmail = decodeJwtEmail(recToken);
+        const recEmail = (
+          params.get('email') ||
+          hashParams.get('email') ||
+          jwtEmail ||
+          (window.S && S.user && S.user.email) ||
+          ''
+        )
+          .trim()
+          .toLowerCase();
+
+        if (window.history && window.history.replaceState) {
+          window.history.replaceState({}, document.title || 'Football Community', window.location.pathname || '/');
+        }
+
         if (recToken) {
           this.recoveryToken = recToken;
-          // Fetch user's email from Supabase token so the reset screen pre-fills it automatically
-          if (this.isSupabaseConfigured()) {
+          if (!recEmail && this.isSupabaseConfigured()) {
             const baseUrl = this.cfg.supabaseUrl.replace(/\/+$/, '');
             fetch(`${baseUrl}/auth/v1/user`, {
               headers: { apikey: this.cfg.supabaseKey, Authorization: `Bearer ${recToken}` }
@@ -2013,12 +2078,35 @@ const FCData = {
               })
               .catch(() => {});
           }
+        } else if (tokenHash && this.isSupabaseConfigured()) {
+          const baseUrl = this.cfg.supabaseUrl.replace(/\/+$/, '');
+          fetch(`${baseUrl}/auth/v1/verify`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', apikey: this.cfg.supabaseKey },
+            body: JSON.stringify({ token_hash: tokenHash, type: 'recovery' })
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((data) => {
+              if (data && data.access_token) {
+                this.recoveryToken = data.access_token;
+                const verifiedEmail = (data.user && data.user.email) || decodeJwtEmail(data.access_token) || '';
+                if (verifiedEmail && window.S) {
+                  S.user.email = verifiedEmail;
+                  S.resetForm = S.resetForm || { newPass: '', confirmPass: '', show1: false, show2: false };
+                  S.resetForm.email = verifiedEmail;
+                  if (typeof render === 'function') render();
+                }
+              }
+            })
+            .catch(() => {});
         }
+
         if (window.S) {
+          S.authErr = null;
           if (recEmail) S.user.email = recEmail;
           S.resetForm = {
             email: recEmail,
-            token: params.get('reset') || recToken || 'email_link',
+            token: params.get('reset') || recToken || tokenHash || 'email_link',
             newPass: '',
             confirmPass: '',
             show1: false,
@@ -2027,6 +2115,35 @@ const FCData = {
           S.stack = [{ s: 'resetPassword' }];
         }
         if (typeof render === 'function') render();
+        return;
+      }
+
+      // 0c. Handle signup confirmation / magic link redirect (#access_token=...&type=signup)
+      const signupToken = hashParams.get('access_token') || '';
+      if (signupToken && linkType !== 'recovery') {
+        const refreshTok = hashParams.get('refresh_token') || '';
+        if (window.history && window.history.replaceState) {
+          window.history.replaceState({}, document.title || 'Football Community', window.location.pathname || '/');
+        }
+        if (this.isSupabaseConfigured()) {
+          const baseUrl = this.cfg.supabaseUrl.replace(/\/+$/, '');
+          fetch(`${baseUrl}/auth/v1/user`, {
+            headers: { apikey: this.cfg.supabaseKey, Authorization: `Bearer ${signupToken}` }
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((u) => {
+              if (u && u.id) {
+                this.applyAuthSession({ access_token: signupToken, refresh_token: refreshTok, user: u }, false);
+                if (window.S) {
+                  S.stack = [];
+                  S.tab = 'home';
+                }
+                if (typeof toast === 'function') toast('Email confirmed! Welcome to Football Community ⚽');
+                if (typeof render === 'function') render();
+              }
+            })
+            .catch(() => {});
+        }
         return;
       }
 
@@ -2654,7 +2771,7 @@ SC.admin = () => {
   } else if (k === 'Cloud Keys') {
     const targetEmail = (window.S && S.authUser && S.authUser.email) || (window.S && S.user && S.user.email) || '';
     content = `
-      <div class="note" style="margin-bottom:14px">Enter your project keys from <b>supabase.com/dashboard</b>, <b>posthog.com</b>, and <b>resend.com</b> for automated Gmail delivery.</div>
+      <div class="note" style="margin-bottom:14px">Enter your project keys from <b>supabase.com/dashboard</b>, <b>posthog.com</b>, and <b>resend.com</b> for automated Gmail delivery.<br><br><b>⚠️ Important for Password Reset &amp; Confirmation Emails:</b> In your Supabase Dashboard → <b>Authentication → URL Configuration</b>, set <b>Site URL</b> to <code>https://football-community-two.vercel.app</code> and add <code>https://football-community-two.vercel.app/**</code> under <b>Redirect URLs</b> so email links open your live app instead of localhost.</div>
       <div class="field">Supabase Project URL<input id="cfg_sb_url" value="${FCData.cfg.supabaseUrl}" placeholder="https://xyzcompany.supabase.co"></div>
       <div class="field">Supabase Anon Public Key<input id="cfg_sb_key" value="${FCData.cfg.supabaseKey}" placeholder="sb_publishable_..."></div>
       <div class="field">PostHog Project API Key<input id="cfg_ph_key" value="${FCData.cfg.posthogKey}" placeholder="phc_xxxxxxxxxxxxxxxxxxxxxxxx"></div>
