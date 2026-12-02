@@ -2784,6 +2784,7 @@ SC.comp=id=>{
       <div class="col" style="gap:8px">
         <button class="btn sm" onclick="startCreateFixture('${c.name.replace(/'/g,"\\'")}')">${ic('plus')}Add Fixtures to ${c.name}</button>
         <button class="btn sm ghost" onclick="startManageCompTeams('${c.id}')">${ic('users')}Manage Teams &amp; Groups (${enrolled.length})</button>
+        <button class="btn sm ghost" onclick="openEditComp('${c.id}')">${ic('cog')}Edit Competition Details &amp; Rules PDF</button>
         ${!c.verified?(!c.verificationRequested?`<button class="btn sm ghost" style="color:var(--brand)" onclick="requestCompVerification('${c.id}')">${ic('shield')}Request "Verified Competition" Badge</button>`:`<div class="card small warn" style="text-align:center;padding:8px">${ic('clock')} Verification Badge Requested · Pending Admin Review</div>`):''}
       </div>
     </div>
@@ -2872,24 +2873,51 @@ SC.comp=id=>{
         <div class="kv"><span class="muted">Prize Pool</span><b style="color:var(--accent)">${c.prize||'Trophy + Medals'}</b></div>
         <div class="kv"><span class="muted">Organiser</span><b>${c.org||'Football Community Lagos'}</b></div>
       </div>
-      ${c.desc || c.rulesDoc ? `
+      ${(()=>{
+        const legacyDocMatch=(!c.rulesDoc&&c.desc)?String(c.desc).match(/Official rules document attached \(([^)]+)\)\.?/i):null;
+        const legacyDocName=legacyDocMatch?legacyDocMatch[1]:'';
+        const cleanDesc=legacyDocMatch?String(c.desc).replace(legacyDocMatch[0],'').trim():(c.desc||'');
+        const docObj=c.rulesDoc||(legacyDocName?{name:legacyDocName,size:'PDF Document',legacyMissing:true}:null);
+        if(!cleanDesc&&!docObj)return '';
+        return `
         <div class="card" style="margin-top:12px">
-          <h2 class="sec" style="margin-top:0">Tournament Rules &amp; Details</h2>
-          ${c.desc ? `<p class="sub" style="margin:0 0 ${c.rulesDoc?'12px':'0'};line-height:1.5;white-space:pre-line">${c.desc}</p>` : ''}
-          ${c.rulesDoc ? `
-            <div class="row sp" style="padding:10px 12px;background:var(--subtle);border-radius:12px;border:1px solid var(--line);align-items:center">
-              <div class="row" style="align-items:center;gap:10px;min-width:0">
-                <span style="font-size:24px">📄</span>
-                <div style="min-width:0">
-                  <div class="b" style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${c.rulesDoc.name||'Tournament_Rules.pdf'}</div>
-                  <div class="muted small">${c.rulesDoc.size||'Attached Document'}</div>
+          <div class="row sp" style="margin-bottom:8px">
+            <h2 class="sec" style="margin:0">Tournament Rules &amp; Details</h2>
+            ${isCreator?`<button class="btn sm ghost" style="padding:4px 10px;font-size:11.5px" onclick="openEditComp('${c.id}',true)">${docObj&&docObj.legacyMissing?'Upload PDF':'Edit Rules'}</button>`:''}
+          </div>
+          ${cleanDesc ? `<p class="sub" style="margin:0 0 ${docObj?'12px':'0'};line-height:1.5;white-space:pre-line">${cleanDesc}</p>` : ''}
+          ${docObj ? (docObj.legacyMissing ? `
+            <div style="padding:12px;background:var(--subtle);border-radius:12px;border:1px dashed var(--accent)">
+              <div class="row" style="align-items:center;gap:10px;min-width:0;cursor:pointer" onclick="openRulesDoc('${c.id}','preview')">
+                <span style="font-size:26px">📄</span>
+                <div class="grow" style="min-width:0">
+                  <div class="b" style="font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${docObj.name}</div>
+                  <div class="muted small">${isCreator?'Tap below to re-attach this PDF once so all players can preview &amp; download it':'Tap to check document availability'}</div>
                 </div>
               </div>
-              <button class="btn sm" onclick="downloadRulesDoc('${c.id}')" style="flex:none;height:32px;padding:0 12px;font-size:12px">${ic('download')} Download</button>
+              <div class="col" style="gap:8px;margin-top:10px">
+                ${isCreator
+                  ? `<button type="button" class="btn sm" style="width:100%" onclick="openEditComp('${c.id}',true)">📤 Attach &amp; Sync PDF for All Players</button>`
+                  : `<button type="button" class="btn sm ghost" style="width:100%" onclick="openRulesDoc('${c.id}','preview')">📄 View Document</button>`}
+              </div>
             </div>
-          ` : ''}
-        </div>
-      ` : ''}
+          ` : `
+            <div style="padding:12px;background:var(--subtle);border-radius:12px;border:1px solid var(--line)">
+              <div class="row" style="align-items:center;gap:10px;min-width:0;cursor:pointer" onclick="openRulesDoc('${c.id}','preview')">
+                <span style="font-size:26px">📄</span>
+                <div class="grow" style="min-width:0">
+                  <div class="b" style="font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${docObj.name||'Tournament_Rules.pdf'}</div>
+                  <div class="muted small">${docObj.size?docObj.size+' · ':'Attached Document · '}Tap to read or download</div>
+                </div>
+              </div>
+              <div class="col" style="gap:8px;margin-top:10px">
+                <button type="button" class="btn sm" style="width:100%" onclick="openRulesDoc('${c.id}','preview')">📖 Preview / Read Document</button>
+                <button type="button" class="btn sm ghost" style="width:100%" onclick="openRulesDoc('${c.id}','download')">${ic('download')} Download Document</button>
+              </div>
+            </div>
+          `) : ''}
+        </div>`;
+      })()}
       <div class="col" style="margin-top:16px">
         <button class="btn" onclick="openShare('comp','${c.id}')">${ic('share')}Share Competition</button>
         ${isCreator?`<button class="btn ghost" onclick="startCreateFixture('${c.name.replace(/'/g,"\\'")}')">${ic('plus')}Add Fixtures</button>`:''}
@@ -2903,7 +2931,7 @@ SC.comp=id=>{
     ?`<span class="tag warn" style="margin-top:4px">${ic('clock')}Verification Pending Review</span>`
     :`<span class="tag gold" style="margin-top:4px">Community Competition</span>`;
 
-  return `${hdr('Competition',`<button class="round" onclick="openShare('comp','${c.id}')">${ic('share')}</button>`)}
+  return `${hdr('Competition',`<div class="row" style="gap:8px">${isCreator?`<button class="btn sm ghost" style="padding:8px 12px" onclick="openEditComp('${c.id}')">Edit</button>`:''}<button class="round" onclick="openShare('comp','${c.id}')">${ic('share')}</button></div>`)}
   <div class="hero">
     <div class="row">
       <div class="badge" style="background:var(--accent);color:var(--accent-ink)">${ic('trophy')}</div>
@@ -4245,6 +4273,7 @@ SC.activity=()=>{
     <div class="row sp small muted" style="margin-bottom:8px"><span>${ic('pin')} ${c.venue||c.area||'Lagos'}</span><span>${(c.enrolledTeams||[]).length||c.teams||0} enrolled teams</span></div>
     <div class="col" style="gap:8px">
       <button class="btn sm" onclick="go('comp','${c.id}')">Open Competition Console</button>
+      <button class="btn sm ghost" onclick="openEditComp('${c.id}')">${ic('cog')}Edit Competition Details</button>
       <button class="btn sm ghost" onclick="startManageCompTeams('${c.id}')">${ic('users')}Manage Teams &amp; Groups</button>
       <button class="btn sm ghost" onclick="startCreateFixture('${c.name.replace(/'/g,"\\'")}')">${ic('plus')}Add Fixtures</button>
       <button class="btn sm ghost" onclick="openShare('comp','${c.id}')">${ic('share')}Share Competition Link</button>
@@ -4983,9 +5012,11 @@ const handleRulesDocUpload=input=>{
     S.form.rulesDoc={
       name:file.name,
       size:formatFileSize(file.size),
-      type:file.type||'application/octet-stream',
-      data:ev.target.result
+      type:file.type||(file.name.toLowerCase().endsWith('.pdf')?'application/pdf':'application/octet-stream'),
+      data:ev.target.result,
+      freshUpload:true
     };
+    S.form.rulesRemoved=false;
     toast('Rules document attached: '+file.name);
     render();
   };
@@ -4994,23 +5025,163 @@ const handleRulesDocUpload=input=>{
 const removeRulesDoc=()=>{
   if(S.form){
     delete S.form.rulesDoc;
+    S.form.rulesRemoved=true;
     toast('Rules document removed');
     render();
   }
 };
-const downloadRulesDoc=id=>{
-  const c=comps.find(x=>String(x.id)===String(id));
-  if(!c||!c.rulesDoc||!c.rulesDoc.data){
-    toast('No rules document attached');
+const dataUrlToBlob=(dataUrl,fallbackMime='application/pdf')=>{
+  try{
+    const str=String(dataUrl||'');
+    const idx=str.indexOf(',');
+    if(idx<0)return null;
+    const header=str.slice(0,idx);
+    const b64=str.slice(idx+1);
+    const mimeMatch=header.match(/:(.*?);/);
+    const mime=(mimeMatch&&mimeMatch[1])||fallbackMime;
+    const bin=atob(b64);
+    const bytes=new Uint8Array(bin.length);
+    for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+    return new Blob([bytes],{type:mime});
+  }catch(e){
+    return null;
+  }
+};
+const openRulesDoc=async(id,mode='preview')=>{
+  const c=findComp(id);
+  if(!c)return;
+  let doc=(c.rulesDoc&&c.rulesDoc.data)?c.rulesDoc:null;
+  if(!doc&&window.FCData&&typeof FCData.fetchCompRulesDoc==='function'){
+    toast('Loading rules document…');
+    doc=await FCData.fetchCompRulesDoc(c);
+  }
+  if(!doc||!doc.data){
+    const isCreator=isCompCreator(c);
+    showModal({
+      title:'PDF Needs Quick Cloud Sync 📄',
+      sub:isCreator
+        ?`This competition was created before cloud PDF sync was enabled. Tap "Attach PDF Now" to select the PDF once so everyone can preview and download it on any phone or laptop.`
+        :`The organiser attached "${(c.rulesDoc&&c.rulesDoc.name)||'Rules Document'}" from their device and needs to re-save it once via Edit Competition to enable cloud preview & download.`,
+      primary:isCreator?'Attach PDF Now':'Got It',
+      primaryFn:isCreator?()=>openEditComp(c.id,true):null,
+      secondary:isCreator?'Cancel':null
+    });
     return;
   }
-  const a=document.createElement('a');
-  a.href=c.rulesDoc.data;
-  a.download=c.rulesDoc.name||'Tournament_Rules.pdf';
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  toast('Downloading '+(c.rulesDoc.name||'document'));
+  const fName=doc.name||'Tournament_Rules.pdf';
+  const isPdf=fName.toLowerCase().endsWith('.pdf')||String(doc.type||'').includes('pdf');
+  const isImg=String(doc.type||'').startsWith('image/')||/\.(png|jpe?g|webp|gif)$/i.test(fName);
+  const isTxt=String(doc.type||'').startsWith('text/')||fName.toLowerCase().endsWith('.txt');
+  const blob=dataUrlToBlob(doc.data,isPdf?'application/pdf':(doc.type||'application/octet-stream'));
+  if(S._activeDocBlobUrl){
+    try{URL.revokeObjectURL(S._activeDocBlobUrl)}catch(e){}
+    S._activeDocBlobUrl=null;
+  }
+  const blobUrl=blob?URL.createObjectURL(blob):doc.data;
+  if(blob)S._activeDocBlobUrl=blobUrl;
+
+  if(mode==='download'){
+    const a=document.createElement('a');
+    a.href=blobUrl;
+    a.download=fName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    toast('Downloading '+fName);
+    return;
+  }
+
+  let textContent='';
+  if(isTxt&&blob){
+    try{textContent=await blob.text()}catch(e){}
+  }
+  S.docViewer={
+    compId:c.id,
+    compName:c.name,
+    name:fName,
+    size:doc.size||'',
+    blobUrl,
+    isPdf,
+    isImg,
+    isTxt,
+    textContent
+  };
+  go('docViewer');
+};
+const downloadRulesDoc=id=>openRulesDoc(id,'download');
+SC.docViewer=()=>{
+  const dv=S.docViewer;
+  if(!dv)return `${hdr('Rules Document')}<div class="card"><p>No document selected.</p></div>`;
+  return `${hdr('Rules Document')}
+  <div class="card" style="margin-bottom:12px;background:var(--surface2)">
+    <div class="row" style="gap:10px;margin-bottom:10px">
+      <span style="font-size:28px">📄</span>
+      <div class="grow" style="min-width:0">
+        <div class="b" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${dv.name}</div>
+        <div class="sub small">${dv.compName}${dv.size?' · '+dv.size:''}</div>
+      </div>
+    </div>
+    <div class="col" style="gap:8px">
+      <a href="${dv.blobUrl}" target="_blank" rel="noopener" class="btn sm" style="width:100%;text-align:center;text-decoration:none;box-sizing:border-box">📖 Open Full-Screen Reader</a>
+      <button type="button" class="btn sm ghost" style="width:100%" onclick="openRulesDoc('${dv.compId}','download')">${ic('download')} Download (${dv.name})</button>
+    </div>
+  </div>
+  ${dv.isPdf?`
+    <div class="card" style="padding:0;overflow:hidden;border:1px solid var(--line);height:480px;background:#fff">
+      <iframe src="${dv.blobUrl}#toolbar=1&view=FitH" title="${escAttr(dv.name)}" style="width:100%;height:100%;border:none;display:block"></iframe>
+    </div>
+    <p class="small muted" style="margin-top:8px;text-align:center">On mobile phones, tap <b>"Open Full-Screen Reader"</b> above to read all pages with pinch-to-zoom.</p>
+  `:dv.isImg?`
+    <div class="card" style="padding:8px;background:#000;text-align:center">
+      <img src="${dv.blobUrl}" alt="${escAttr(dv.name)}" style="max-width:100%;border-radius:8px">
+    </div>
+  `:dv.isTxt?`
+    <div class="card" style="white-space:pre-wrap;font-size:13px;line-height:1.55;max-height:460px;overflow-y:auto">${escAttr(dv.textContent)}</div>
+  `:`
+    <div class="card" style="text-align:center;padding:28px 16px">
+      <div style="font-size:36px;margin-bottom:8px">📎</div>
+      <div class="b">${dv.name}</div>
+      <div class="sub small" style="margin:6px 0 14px">Tap Download above to open this document in your device viewer.</div>
+    </div>
+  `}`;
+};
+const openEditComp=(id,focusRules=false)=>{
+  if(!requireAuth('edit competition details'))return;
+  const c=findComp(id);
+  if(!c)return;
+  if(!isCompCreator(c)&&!isAdminUser()){
+    toast('Only the competition organiser can edit this competition');
+    return;
+  }
+  S.editingCompId=c.id;
+  const allT=getCompAllTeams(c);
+  const feeNum=parseFee(c.fee);
+  const isFree=!c.fee||String(c.fee).toLowerCase()==='free'||feeNum===0;
+  const cleanDesc=(c.desc&&!/^Official rules document attached \([^)]+\)\.?$/i.test(String(c.desc).trim())&&c.desc!=='Community football tournament in Lagos.')?c.desc:'';
+  const existingTg=c.teamGroups&&typeof c.teamGroups==='object'?{...c.teamGroups}:{};
+  const hasG=Boolean(c.useGroups||Object.values(existingTg).some(Boolean));
+  S.form={
+    csec:focusRules?'teams_rules':'details',
+    cname:c.name||'',
+    ctype:c.type||'Grassroots Tournament',
+    cseason:c.season||'2026/27 Season',
+    cformat:c.format||'11-a-side',
+    carea:c.area||'Lagos',
+    cvenue:c.venue||'',
+    ccapacity:Math.max(+c.teams||8,allT.length),
+    c_enrolledTeams:allT,
+    c_useGroups:hasG,
+    c_groupNames:Array.isArray(c.groupNames)&&c.groupNames.length>=2?[...c.groupNames]:['Group A','Group B'],
+    c_teamGroups:existingTg,
+    cfree:isFree,
+    cfee:isFree?'':feeNum,
+    cprize:c.prize||'',
+    cdesc:cleanDesc,
+    rulesDoc:c.rulesDoc||null,
+    rulesRemoved:false,
+    creqVerify:Boolean(c.verified||c.verificationRequested)
+  };
+  go('createComp');
 };
 const startCreateComp=resetDraft=>{
   if(!requireAuth('create a competition or league'))return;
@@ -5215,6 +5386,7 @@ const renderGroupAssignmentBox=prefix=>{
 
 SC.createComp=()=>{
   const f=S.form||{};
+  const isEdit=Boolean(S.editingCompId);
   f.csec=f.csec||'details';
   if(f.creqVerify===undefined)f.creqVerify=true;
   if(!Array.isArray(f.c_enrolledTeams))f.c_enrolledTeams=[];
@@ -5268,7 +5440,9 @@ SC.createComp=()=>{
 
     <div class="col" style="gap:10px;margin-top:20px;width:100%">
       <button type="button" class="btn" style="width:100%" onclick="nextCompSection()">Continue to Teams &amp; Rules →</button>
-      <button type="button" class="btn ghost" style="width:100%" onclick="saveDraftManual('comp')">${ic('draft')} Save Draft</button>
+      ${isEdit
+        ?`<button type="button" class="btn ghost" style="width:100%" onclick="submitCreateComp()">Save Competition Changes</button>`
+        :`<button type="button" class="btn ghost" style="width:100%" onclick="saveDraftManual('comp')">${ic('draft')} Save Draft</button>`}
     </div>
   `;
 
@@ -5369,16 +5543,18 @@ SC.createComp=()=>{
     </div>
 
     <div class="col" style="gap:10px;margin-top:20px;width:100%">
-      <button type="button" class="btn" style="width:100%" onclick="submitCreateComp()">Publish Competition Instantly</button>
-      <button type="button" class="btn ghost" style="width:100%" onclick="saveDraftManual('comp')">${ic('draft')} Save Draft</button>
+      <button type="button" class="btn" style="width:100%" onclick="submitCreateComp()">${isEdit?'Save Competition Changes':'Publish Competition Instantly'}</button>
+      ${isEdit?'':`<button type="button" class="btn ghost" style="width:100%" onclick="saveDraftManual('comp')">${ic('draft')} Save Draft</button>`}
       <button type="button" class="btn ghost" style="width:100%" onclick="S.form.csec='details';render()">← Back to Competition Details</button>
     </div>
   `;
 
-  return `${hdr('Create Competition')}
-  ${DraftManager.banner('comp')}
+  return `${hdr(isEdit?'Edit Competition':'Create Competition')}
+  ${isEdit?'':DraftManager.banner('comp')}
   <div class="note" style="margin-bottom:14px">
-    <b>Instant Publish + Verified Admin Badge:</b> Your tournament publishes instantly to the community. You can also request an official <b>"Verified Competition ✓"</b> badge for verified stadiums and sponsor backing.
+    ${isEdit
+      ?`<b>Update Competition Live:</b> Changes to venue, format, groups, tournament rules, or attached PDF sync immediately across all devices.`
+      :`<b>Instant Publish + Verified Admin Badge:</b> Your tournament publishes instantly to the community. You can also request an official <b>"Verified Competition ✓"</b> badge for verified stadiums and sponsor backing.`}
   </div>
 
   <div class="tabs" style="margin-bottom:14px">
@@ -5389,8 +5565,9 @@ SC.createComp=()=>{
   ${f.csec==='details'?detailsSection:teamsRulesSection}`;
 };
 
-function submitCreateComp(){
+async function submitCreateComp(){
   const f=S.form||{};
+  const isEdit=Boolean(S.editingCompId);
   const name=(f.cname||'').trim();
   if(!name){
     S.form.csec='details';
@@ -5400,12 +5577,69 @@ function submitCreateComp(){
   }
   const venue=(f.cvenue||'').trim()||'Lagos Sports Complex';
   const enrolled=Array.isArray(f.c_enrolledTeams)?f.c_enrolledTeams:[];
+  const feeLabel=f.cfree===false?('₦'+(+f.cfee||25000).toLocaleString()+' / team'):'Free';
+  if(isEdit){
+    const existing=findComp(S.editingCompId);
+    if(existing){
+      const oldName=existing.name;
+      existing._prevName=oldName!==name?oldName:undefined;
+      existing.name=name;
+      existing.type=f.ctype||existing.type||'Grassroots Tournament';
+      existing.season=f.cseason||existing.season||'2026/27 Season';
+      existing.format=f.cformat||existing.format||'11-a-side';
+      existing.area=(f.carea||existing.area||'Lagos').trim();
+      existing.venue=venue;
+      existing.fee=feeLabel;
+      existing.prize=f.cprize||'Gold Trophy + Medals';
+      existing.desc=f.cdesc||(f.rulesDoc?'':('Community football tournament in Lagos.'));
+      existing.enrolledTeams=[...enrolled];
+      existing.teams=Math.max(+f.ccapacity||0,enrolled.length);
+      existing.useGroups=Boolean(f.c_useGroups);
+      existing.groupNames=f.c_useGroups?(f.c_groupNames||['Group A','Group B']):[];
+      existing.teamGroups=f.c_useGroups?(f.c_teamGroups||{}):{};
+      if(!existing.verified)existing.verificationRequested=Boolean(f.creqVerify);
+      const uploadedFreshDoc=Boolean(f.rulesDoc&&f.rulesDoc.freshUpload&&f.rulesDoc.data);
+      if(f.rulesRemoved){
+        existing.rulesDoc=null;
+        existing.rulesRemoved=true;
+      }else if(f.rulesDoc){
+        existing.rulesDoc=f.rulesDoc;
+        existing.rulesRemoved=false;
+      }
+      if(oldName&&oldName.toLowerCase()!==name.toLowerCase()){
+        fixtures.forEach(fx=>{
+          if(String(fx.comp||'').trim().toLowerCase()===oldName.trim().toLowerCase()){
+            fx.comp=name;
+            if(window.FCData&&typeof FCData.updateFixture==='function')FCData.updateFixture(fx);
+          }
+        });
+      }
+      if(window.FCData&&typeof FCData.updateCompetition==='function'){
+        toast('Saving competition changes…');
+        await FCData.updateCompetition(existing,uploadedFreshDoc);
+      }
+      S.editingCompId=null;
+      replaceTop('comp',existing.id);
+      showModal({
+        title:'Competition Updated! 🏆',
+        sub:'Your updated competition details and rules document are now live across all devices.',
+        meta:[
+          ['Competition',existing.name],
+          ['Format',existing.format+' · '+existing.type],
+          ['Venue',existing.venue],
+          ['Teams',enrolled.length+' enrolled'],
+          ['Rules Document',existing.rulesDoc?(existing.rulesDoc.name||'Attached ✓'):'Text Rules']
+        ],
+        primary:'View Competition'
+      });
+      return;
+    }
+  }
   const cid=makeUUID();
   S.myComps=S.myComps||{};
   S.myComps[cid]=true;
   const creatorEmail=currentUserEmail()||S.user.email||'';
   const creatorId=currentUserId();
-  const feeLabel=f.cfree===false?('₦'+(+f.cfee||25000).toLocaleString()+' / team'):'Free';
   const initialStandings=enrolled.map(t=>[t,0,0,0,0,0,0]);
 
   const compItem={
@@ -5986,6 +6220,6 @@ try{
 setTheme('light');
 render();
 </script>
-<script src="fc-data.js?v=29"></script>
+<script src="fc-data.js?v=30"></script>
 </body>
 </html>

@@ -860,8 +860,93 @@ const FCData = {
     }
   },
 
+  docCache: {},
+
+  async uploadCompRulesDoc(compId, compName, rulesDoc) {
+    if (!compId || !rulesDoc || !rulesDoc.data) return false;
+    const cid = String(compId);
+    this.docCache[cid] = rulesDoc;
+    try {
+      if (rulesDoc.data.length < 450000) {
+        localStorage.setItem('fc_doc_' + cid, JSON.stringify(rulesDoc));
+      }
+    } catch (e) {}
+    if (!this.isSupabaseConfigured()) return true;
+    return await this.supabaseInsert('app_events', {
+      event_name: 'competition_rules_doc',
+      screen: String(compName || '').trim().toLowerCase(),
+      user_contact: cid,
+      properties: {
+        comp_id: cid,
+        comp_name: compName || '',
+        name: rulesDoc.name || 'Tournament_Rules.pdf',
+        size: rulesDoc.size || '',
+        type: rulesDoc.type || 'application/pdf',
+        data: rulesDoc.data
+      }
+    });
+  },
+
+  async fetchCompRulesDoc(comp) {
+    if (!comp) return null;
+    const cid = String(comp.id);
+    if (comp.rulesDoc && comp.rulesDoc.data) {
+      this.docCache[cid] = comp.rulesDoc;
+      return comp.rulesDoc;
+    }
+    if (this.docCache[cid] && this.docCache[cid].data) {
+      comp.rulesDoc = this.docCache[cid];
+      return comp.rulesDoc;
+    }
+    try {
+      const localRaw = localStorage.getItem('fc_doc_' + cid);
+      if (localRaw) {
+        const parsed = JSON.parse(localRaw);
+        if (parsed && parsed.data) {
+          this.docCache[cid] = parsed;
+          comp.rulesDoc = parsed;
+          return parsed;
+        }
+      }
+    } catch (e) {}
+    if (!this.isSupabaseConfigured()) return null;
+    const baseUrl = this.cfg.supabaseUrl.replace(/\/+$/, '');
+    const headers = {
+      apikey: this.cfg.supabaseKey,
+      Authorization: `Bearer ${this.cfg.supabaseKey}`
+    };
+    const queries = [
+      `${baseUrl}/rest/v1/app_events?select=properties&event_name=eq.competition_rules_doc&user_contact=eq.${encodeURIComponent(cid)}&order=created_at.desc&limit=1`,
+      `${baseUrl}/rest/v1/app_events?select=properties&event_name=eq.competition_rules_doc&screen=eq.${encodeURIComponent(String(comp.name || '').trim().toLowerCase())}&order=created_at.desc&limit=1`
+    ];
+    for (const qUrl of queries) {
+      try {
+        const res = await fetch(qUrl, { headers, cache: 'no-store' });
+        if (res.ok) {
+          const rows = await res.json();
+          if (Array.isArray(rows) && rows[0] && rows[0].properties && rows[0].properties.data) {
+            const p = rows[0].properties;
+            const doc = {
+              name: p.name || 'Tournament_Rules.pdf',
+              size: p.size || '',
+              type: p.type || 'application/pdf',
+              data: p.data
+            };
+            this.docCache[cid] = doc;
+            comp.rulesDoc = doc;
+            return doc;
+          }
+        }
+      } catch (e) {}
+    }
+    return null;
+  },
+
   async publishCompetition(item) {
     const enrolled = Array.isArray(item.enrolledTeams) ? item.enrolledTeams : [];
+    const rulesMeta = item.rulesDoc
+      ? { name: item.rulesDoc.name || 'Tournament_Rules.pdf', size: item.rulesDoc.size || '', type: item.rulesDoc.type || 'application/pdf', hasCloudDoc: true }
+      : null;
     const payload = {
       comp_id: String(item.id),
       name: item.name,
@@ -876,6 +961,7 @@ const FCData = {
       verified: Boolean(item.verified),
       verification_requested: Boolean(item.verificationRequested),
       desc: item.desc || '',
+      rules_doc_meta: rulesMeta,
       enrolled_teams: enrolled,
       use_groups: Boolean(item.useGroups),
       group_names: Array.isArray(item.groupNames) ? item.groupNames : [],
@@ -884,6 +970,9 @@ const FCData = {
       creator_id: item.creator_id || '',
       creator_email: item.creator_email || ''
     };
+    if (item.rulesDoc && item.rulesDoc.data) {
+      this.uploadCompRulesDoc(item.id, item.name, item.rulesDoc);
+    }
     await this.record(
       'event_submissions',
       {
@@ -900,12 +989,27 @@ const FCData = {
     );
   },
 
-  async updateCompetition(item) {
+  async updateCompetition(item, uploadNewDoc = false) {
     if (!item) return;
     const enrolled = Array.isArray(item.enrolledTeams) ? item.enrolledTeams : [];
+    const rulesMeta = item.rulesDoc
+      ? { name: item.rulesDoc.name || 'Tournament_Rules.pdf', size: item.rulesDoc.size || '', type: item.rulesDoc.type || 'application/pdf', hasCloudDoc: true }
+      : item.rulesRemoved
+      ? { removed: true }
+      : undefined;
     const payload = {
       comp_id: String(item.id),
       name: item.name,
+      prev_name: item._prevName || undefined,
+      type: item.type,
+      season: item.season,
+      format: item.format,
+      area: item.area,
+      venue: item.venue,
+      fee: item.fee,
+      prize: item.prize,
+      desc: item.desc,
+      rules_doc_meta: rulesMeta,
       teams: Math.max(+item.teams || 0, enrolled.length),
       enrolled_teams: enrolled,
       use_groups: Boolean(item.useGroups),
@@ -914,6 +1018,9 @@ const FCData = {
       verified: Boolean(item.verified),
       verification_requested: Boolean(item.verificationRequested)
     };
+    if (uploadNewDoc && item.rulesDoc && item.rulesDoc.data) {
+      await this.uploadCompRulesDoc(item.id, item.name, item.rulesDoc);
+    }
     const ts = new Date().toISOString();
     const contact = (window.S && ((S.authUser && S.authUser.email) || S.user.email)) || '';
     this.db.app_events = this.db.app_events || [];
@@ -966,7 +1073,23 @@ const FCData = {
       if (window.S && S.attending) localStorage.setItem('fc_attending', JSON.stringify(S.attending));
       if (window.S && S.tickets) localStorage.setItem('fc_tickets', JSON.stringify(S.tickets));
       if (window.comps) {
-        const customComps = comps.filter((c) => c.isMine || c.fromCloud);
+        const customComps = comps
+          .filter((c) => c.isMine || c.fromCloud)
+          .map((c) => {
+            if (c.rulesDoc && c.rulesDoc.data) {
+              this.docCache[String(c.id)] = c.rulesDoc;
+              return {
+                ...c,
+                rulesDoc: {
+                  name: c.rulesDoc.name,
+                  size: c.rulesDoc.size,
+                  type: c.rulesDoc.type,
+                  hasCloudDoc: true
+                }
+              };
+            }
+            return c;
+          });
         localStorage.setItem('fc_custom_comps', JSON.stringify(customComps));
       }
       if (window.teams) {
@@ -1771,7 +1894,12 @@ const FCData = {
             p.verification_requested !== undefined ? p.verification_requested : p.verificationRequested
           ),
           desc: p.desc || '',
-          rulesDoc: p.rulesDoc || (existingByName && existingByName.rulesDoc) || null,
+          rulesDoc:
+            (this.docCache && this.docCache[targetKey]) ||
+            p.rules_doc_meta ||
+            p.rulesDoc ||
+            (existingByName && existingByName.rulesDoc) ||
+            null,
           enrolledTeams: rawEnrolled.length ? rawEnrolled : (existingByName && existingByName.enrolledTeams) || [],
           useGroups: Boolean(p.use_groups !== undefined ? p.use_groups : p.useGroups),
           groupNames: Array.isArray(p.group_names)
@@ -1804,7 +1932,7 @@ const FCData = {
         .reverse();
       for (const ev of updCompEvs) {
         const p = ev.properties;
-        const target = findCompInMap(p.comp_id || p.competition_id, p.name);
+        const target = findCompInMap(p.comp_id || p.competition_id, p.prev_name || p.name);
         if (!target) continue;
         if (ev.event_name === 'comp_verification_requested') {
           target.verificationRequested = true;
@@ -1812,6 +1940,23 @@ const FCData = {
           target.verified = Boolean(p.verified);
           if (target.verified) target.verificationRequested = false;
         } else {
+          if (p.name) target.name = p.name;
+          if (p.type) target.type = p.type;
+          if (p.season) target.season = p.season;
+          if (p.format) target.format = p.format;
+          if (p.area !== undefined) target.area = p.area;
+          if (p.venue !== undefined) target.venue = p.venue;
+          if (p.fee !== undefined) target.fee = p.fee;
+          if (p.prize !== undefined) target.prize = p.prize;
+          if (p.desc !== undefined) target.desc = p.desc;
+          if (p.rules_doc_meta) {
+            if (p.rules_doc_meta.removed) {
+              target.rulesDoc = null;
+            } else {
+              const cached = this.docCache && this.docCache[String(target.id)];
+              target.rulesDoc = cached && cached.name === p.rules_doc_meta.name ? cached : p.rules_doc_meta;
+            }
+          }
           const updTeams = Array.isArray(p.enrolled_teams)
             ? p.enrolled_teams.filter(Boolean)
             : Array.isArray(p.enrolledTeams)
@@ -2026,7 +2171,8 @@ const FCData = {
         tables.map(async (t) => {
           try {
             const rowLim = t === 'app_events' ? 500 : 150;
-            const res = await fetch(`${baseUrl}/rest/v1/${t}?select=*&order=created_at.desc&limit=${rowLim}`, {
+            const extraFilter = t === 'app_events' ? '&event_name=neq.competition_rules_doc' : '';
+            const res = await fetch(`${baseUrl}/rest/v1/${t}?select=*${extraFilter}&order=created_at.desc&limit=${rowLim}`, {
               headers,
               cache: 'no-store'
             });
@@ -2160,7 +2306,7 @@ const FCData = {
         }
       });
       navigator.serviceWorker
-        .register('./sw.js?v=29', { updateViaCache: 'none' })
+        .register('./sw.js?v=30', { updateViaCache: 'none' })
         .then((reg) => {
           this.swReady = true;
           if (reg && typeof reg.update === 'function') reg.update();
