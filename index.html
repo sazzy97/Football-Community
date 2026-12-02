@@ -4449,17 +4449,77 @@ const makeFixtureDraftRow=(defVenue,defDate,defTime)=>({
 const startCreateFixture=(compName,resetDraft)=>{
  if(!requireAuth('publish match fixtures'))return;
  S.editingFixtureId=null;
- if(!resetDraft&&DraftManager.has('fixture')){
-   S.form=DraftManager.get('fixture').data;
+ const draft=DraftManager.has('fixture')?DraftManager.get('fixture').data:null;
+ if(!resetDraft&&draft&&(!compName||draft.fcomp===compName)){
+   S.form=draft;
  }else{
+   const initComp=compName||(comps[0]?comps[0].name:'Friendly Match');
    S.form={
-     fcomp:compName||(comps[0]?comps[0].name:'Friendly Match'),
+     fcomp:initComp,
      ffree:true,
      fprice:1500,
-     frows:[makeFixtureDraftRow()]
+     frows:[makeFixtureDraftRow(getCompDefaultVenue(initComp)||undefined)]
    };
  }
  go('createFixture');
+};
+/* ===== Competition-aware fixture helpers (default venue + enrolled-team dropdowns) ===== */
+const escAttr=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+const getCompByName=name=>{
+ const n=String(name||'').trim().toLowerCase();
+ return n?(comps.find(c=>String(c.name||'').trim().toLowerCase()===n)||null):null;
+};
+const getCompDefaultVenue=name=>{const c=getCompByName(name);return c&&c.venue?String(c.venue):''};
+const getCompEnrolledTeams=name=>{const c=getCompByName(name);return c&&Array.isArray(c.enrolledTeams)?c.enrolledTeams.filter(Boolean):[]};
+const setFixtureComp=val=>{
+ S.form=S.form||{};
+ S.form.fcomp=val;
+ const dv=getCompDefaultVenue(val);
+ if(dv){
+   if(Array.isArray(S.form.frows))S.form.frows.forEach(r=>{if(!r.vTouched)r.v=dv});
+   else if(!S.form.vTouched)S.form.fvenue=dv;
+ }
+ if(Array.isArray(S.form.frows))DraftManager.save('fixture',S.form);
+ render();
+};
+const setFixtureVenue=(idx,val)=>{
+ if(idx>=0){S.form.frows[idx].v=val;S.form.frows[idx].vTouched=true;DraftManager.save('fixture',S.form)}
+ else{S.form.fvenue=val;S.form.vTouched=true}
+};
+const setFixtureTeam=(idx,side,val)=>{
+ const o=idx>=0?S.form.frows[idx]:S.form;
+ const k=idx>=0?side:(side==='h'?'fh':'fa');
+ if(val==='__other__'){o[k+'Other']=true;o[k]=''}
+ else{o[k+'Other']=false;o[k]=val}
+ if(idx>=0)DraftManager.save('fixture',S.form);
+ render();
+};
+const setFixtureTeamText=(idx,side,val)=>{
+ const o=idx>=0?S.form.frows[idx]:S.form;
+ const k=idx>=0?side:(side==='h'?'fh':'fa');
+ o[k]=val;
+ if(idx>=0)DraftManager.save('fixture',S.form);
+};
+const fixtureCompField=f=>{
+ const names=comps.map(c=>c.name).filter(Boolean);
+ if(!names.includes('Friendly Match'))names.push('Friendly Match');
+ if(f.fcomp&&!names.includes(f.fcomp))names.unshift(f.fcomp);
+ return `<div class="field">Competition / Tournament<select onchange="setFixtureComp(this.value)">${names.map(n=>`<option value="${escAttr(n)}" ${n===f.fcomp?'selected':''}>${escAttr(n)}</option>`).join('')}</select></div>`;
+};
+const fixtureTeamField=(label,side,idx,o,compName,placeholder)=>{
+ const k=idx>=0?side:(side==='h'?'fh':'fa');
+ const val=o[k]||'',other=Boolean(o[k+'Other']);
+ const enrolled=getCompEnrolledTeams(compName);
+ if(!enrolled.length){
+   return `<div class="field grow">${label}<input value="${escAttr(val)}" oninput="setFixtureTeamText(${idx},'${side}',this.value)" placeholder="${placeholder}"></div>`;
+ }
+ const inList=enrolled.includes(val);
+ const showOther=other||(val&&!inList);
+ return `<div class="field grow">${label}<select onchange="setFixtureTeam(${idx},'${side}',this.value)">
+   <option value="" ${!val&&!showOther?'selected':''} disabled>Select enrolled team</option>
+   ${enrolled.map(t=>`<option value="${escAttr(t)}" ${t===val&&!showOther?'selected':''}>${escAttr(t)}</option>`).join('')}
+   <option value="__other__" ${showOther?'selected':''}>Other team (type name)…</option>
+ </select>${showOther?`<input style="margin-top:8px" value="${escAttr(val)}" oninput="setFixtureTeamText(${idx},'${side}',this.value)" placeholder="${placeholder}">`:''}</div>`;
 };
 const addFixtureDraftRow=()=>{
  S.form=S.form||{};
@@ -4494,12 +4554,12 @@ SC.createFixture=()=>{
    if(!f.fvenue)f.fvenue="Teslim Balogun Stadium, Surulere";if(!f.fdate)f.fdate='Sat 28 Nov';if(!f.ftime)f.ftime='16:00–17:30';
    if(!f.fstatus)f.fstatus='Upcoming';
    return `${hdr('Edit match fixture')}
-   <div class="field">Competition / Tournament<input value="${f.fcomp}" oninput="S.form.fcomp=this.value" placeholder="e.g. Lagos Cup or Friendly"></div>
+   ${fixtureCompField(f)}
    <div class="row">
-     <div class="field grow">Home team<input value="${f.fh}" oninput="S.form.fh=this.value" placeholder="e.g. Reality FA"></div>
-     <div class="field grow">Away team<input value="${f.fa}" oninput="S.form.fa=this.value" placeholder="e.g. Toteola FC"></div>
+     ${fixtureTeamField('Home team','h',-1,f,f.fcomp,'e.g. Reality FA')}
+     ${fixtureTeamField('Away team','a',-1,f,f.fcomp,'e.g. Toteola FC')}
    </div>
-   <div class="field">Field / Venue<input value="${f.fvenue}" oninput="S.form.fvenue=this.value" placeholder="e.g. Campos Mini Stadium or Local Field"></div>
+   <div class="field">Field / Venue<input value="${escAttr(f.fvenue)}" oninput="setFixtureVenue(-1,this.value)" placeholder="e.g. Campos Mini Stadium or Local Field"></div>
    <div class="row">
      <div class="field grow">Date<button type="button" class="picker-field" onclick="openDatePicker('fdate','${f.fdate}')"><span>${f.fdate}</span>${ic('cal')}</button></div>
      <div class="field grow">Kickoff time<button type="button" class="picker-field" onclick="openTimePicker('ftime','${f.ftime}')"><span>${f.ftime}</span>${ic('clock')}</button></div>
@@ -4518,7 +4578,7 @@ SC.createFixture=()=>{
  return `${hdr('Publish match fixtures')}
  ${DraftManager.banner('fixture')}
  <div class="note" style="margin-bottom:14px">Publish one or multiple match fixtures at once. Fans can tap <b>"I will be there"</b> (free) or <b>"Get Ticket"</b> (paid), and you can update scores live!</div>
- <div class="field">Competition / Tournament<input value="${f.fcomp}" oninput="S.form.fcomp=this.value;DraftManager.save('fixture',S.form)" placeholder="e.g. Lagos Grassroots Cup or Friendly"></div>
+ ${fixtureCompField(f)}
  <div class="row">
    <div class="field grow">Spectator entry<select onchange="S.form.ffree=(this.value==='free');if(!S.form.ffree&&!S.form.fprice)S.form.fprice=1500;DraftManager.save('fixture',S.form);render()"><option value="free" ${f.ffree?'selected':''}>Free</option><option value="paid" ${!f.ffree?'selected':''}>Paid (Ticketed)</option></select></div>
    ${f.ffree?'':`<div class="field grow">Ticket price (₦)<input type="number" value="${f.fprice}" oninput="S.form.fprice=+this.value;DraftManager.save('fixture',S.form)" placeholder="1500"></div>`}
@@ -4530,10 +4590,10 @@ SC.createFixture=()=>{
        ${f.frows.length>1?`<button type="button" class="small b" style="color:var(--bad)" onclick="removeFixtureDraftRow(${idx})">Remove</button>`:''}
      </div>
      <div class="row">
-       <div class="field grow">Home team<input value="${r.h||''}" oninput="S.form.frows[${idx}].h=this.value;DraftManager.save('fixture',S.form)" placeholder="e.g. Reality FA"></div>
-       <div class="field grow">Away team<input value="${r.a||''}" oninput="S.form.frows[${idx}].a=this.value;DraftManager.save('fixture',S.form)" placeholder="e.g. Toteola FC"></div>
+       ${fixtureTeamField('Home team','h',idx,r,f.fcomp,'e.g. Reality FA')}
+       ${fixtureTeamField('Away team','a',idx,r,f.fcomp,'e.g. Toteola FC')}
      </div>
-     <div class="field">Field / Venue<input value="${r.v||''}" oninput="S.form.frows[${idx}].v=this.value;DraftManager.save('fixture',S.form)" placeholder="e.g. Campos Mini Stadium or Local Field"></div>
+     <div class="field">Field / Venue<input value="${escAttr(r.v||'')}" oninput="setFixtureVenue(${idx},this.value)" placeholder="e.g. Campos Mini Stadium or Local Field"></div>
      <div class="row">
        <div class="field grow">Date<button type="button" class="picker-field" onclick="openDatePicker('fdate_${idx}','${r.date||'Sat 28 Nov'}')"><span>${r.date||'Sat 28 Nov'}</span>${ic('cal')}</button></div>
        <div class="field grow">Kickoff time<button type="button" class="picker-field" onclick="openTimePicker('ftime_${idx}','${r.time||'16:00–17:30'}')"><span>${r.time||'16:00–17:30'}</span>${ic('clock')}</button></div>
@@ -5586,6 +5646,6 @@ try{
 setTheme('light');
 render();
 </script>
-<script src="fc-data.js?v=27"></script>
+<script src="fc-data.js?v=28"></script>
 </body>
 </html>

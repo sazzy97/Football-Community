@@ -1335,7 +1335,8 @@ const FCData = {
             going: 1,
             attended: 0,
             tixSold: 0,
-            fromCloud: true
+            fromCloud: true,
+            fromSubmission: true
           };
         }
       }
@@ -1368,6 +1369,19 @@ const FCData = {
           tixSold: 0,
           fromCloud: true
         };
+      }
+      // De-duplicate: every published fixture is stored twice (event_submissions row + fixture_published event).
+      // Drop the plain submission copy whenever the richer event copy of the same match exists.
+      const fixKey = (x) =>
+        [x.h, x.a, x.comp, x.t].map((v) => String(v || '').trim().toLowerCase().replace(/\s+/g, ' ')).join('|');
+      const eventKeys = new Set();
+      for (const ev of pubFixEvs) {
+        const p = ev.properties;
+        eventKeys.add(fixKey({ h: p.h, a: p.a, comp: p.comp, t: p.t }));
+      }
+      for (const sid of Object.keys(cloudFixMap)) {
+        const cf = cloudFixMap[sid];
+        if (cf.fromSubmission && eventKeys.has(fixKey(cf))) delete cloudFixMap[sid];
       }
       const updFixEvs = allEvs
         .filter((ev) => ev.event_name === 'fixture_updated' && ev.properties && ev.properties.fixture_id)
@@ -1994,7 +2008,7 @@ const FCData = {
         }
       });
       navigator.serviceWorker
-        .register('./sw.js?v=27', { updateViaCache: 'none' })
+        .register('./sw.js?v=28', { updateViaCache: 'none' })
         .then((reg) => {
           this.swReady = true;
           if (reg && typeof reg.update === 'function') reg.update();
