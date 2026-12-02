@@ -2306,7 +2306,7 @@ const FCData = {
         }
       });
       navigator.serviceWorker
-        .register('./sw.js?v=30', { updateViaCache: 'none' })
+        .register('./sw.js?v=31', { updateViaCache: 'none' })
         .then((reg) => {
           this.swReady = true;
           if (reg && typeof reg.update === 'function') reg.update();
