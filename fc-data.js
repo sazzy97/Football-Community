@@ -729,6 +729,7 @@ const FCData = {
       org: item.org || S.user.name,
       creator_id: item.creator_id || '',
       creator_email: item.creator_email || '',
+      stage: item.stage || '',
       timeline: item.timeline || [],
       lineups: item.lineups || null
     };
@@ -763,6 +764,7 @@ const FCData = {
       org: item.org || S.user.name,
       creator_id: item.creator_id || '',
       creator_email: item.creator_email || '',
+      stage: item.stage || '',
       timeline: item.timeline || [],
       lineups: item.lineups || null
     };
@@ -859,12 +861,13 @@ const FCData = {
   },
 
   async publishCompetition(item) {
+    const enrolled = Array.isArray(item.enrolledTeams) ? item.enrolledTeams : [];
     const payload = {
       comp_id: String(item.id),
       name: item.name,
       type: item.type,
       season: item.season,
-      teams: +item.teams || 0,
+      teams: Math.max(+item.teams || 0, enrolled.length),
       format: item.format || '11-a-side',
       area: item.area || 'Lagos',
       venue: item.venue || '',
@@ -873,7 +876,10 @@ const FCData = {
       verified: Boolean(item.verified),
       verification_requested: Boolean(item.verificationRequested),
       desc: item.desc || '',
-      enrolled_teams: item.enrolledTeams || [],
+      enrolled_teams: enrolled,
+      use_groups: Boolean(item.useGroups),
+      group_names: Array.isArray(item.groupNames) ? item.groupNames : [],
+      team_groups: item.teamGroups && typeof item.teamGroups === 'object' ? item.teamGroups : {},
       org: item.org || (window.S && S.user && S.user.name) || '',
       creator_id: item.creator_id || '',
       creator_email: item.creator_email || ''
@@ -892,6 +898,42 @@ const FCData = {
       'competition_published',
       payload
     );
+  },
+
+  async updateCompetition(item) {
+    if (!item) return;
+    const enrolled = Array.isArray(item.enrolledTeams) ? item.enrolledTeams : [];
+    const payload = {
+      comp_id: String(item.id),
+      name: item.name,
+      teams: Math.max(+item.teams || 0, enrolled.length),
+      enrolled_teams: enrolled,
+      use_groups: Boolean(item.useGroups),
+      group_names: Array.isArray(item.groupNames) ? item.groupNames : [],
+      team_groups: item.teamGroups && typeof item.teamGroups === 'object' ? item.teamGroups : {},
+      verified: Boolean(item.verified),
+      verification_requested: Boolean(item.verificationRequested)
+    };
+    const ts = new Date().toISOString();
+    const contact = (window.S && ((S.authUser && S.authUser.email) || S.user.email)) || '';
+    this.db.app_events = this.db.app_events || [];
+    this.db.app_events.unshift({
+      event_name: 'competition_updated',
+      screen: 'comp',
+      user_contact: contact,
+      properties: payload,
+      created_at: ts
+    });
+    this.persistLocal();
+    this.captureAnalytics('competition_updated', payload);
+    if (this.isSupabaseConfigured()) {
+      await this.supabaseInsert('app_events', {
+        event_name: 'competition_updated',
+        screen: 'comp',
+        user_contact: contact,
+        properties: payload
+      });
+    }
   },
 
   isSupabaseConfigured() {
@@ -1362,6 +1404,7 @@ const FCData = {
           org: p.org || 'Organiser',
           creator_id: p.creator_id || '',
           creator_email: (p.creator_email || ev.user_contact || '').toLowerCase(),
+          stage: p.stage || '',
           timeline: Array.isArray(p.timeline) ? p.timeline : [],
           lineups: p.lineups || null,
           going: 1,
@@ -1400,6 +1443,7 @@ const FCData = {
           if (p.comp !== undefined) target.comp = p.comp;
           if (p.fee !== undefined) target.fee = p.fee;
           if (p.price !== undefined) target.price = +p.price;
+          if (p.stage !== undefined) target.stage = p.stage;
           if (Array.isArray(p.timeline)) target.timeline = p.timeline;
           if (p.lineups) target.lineups = p.lineups;
         }
@@ -1684,31 +1728,63 @@ const FCData = {
     if (window.comps) {
       comps.length = 0;
       const cloudCompMap = {};
+      const findCompInMap = (idVal, nameVal) => {
+        if (idVal && cloudCompMap[String(idVal)]) return cloudCompMap[String(idVal)];
+        const nClean = String(nameVal || '').trim().toLowerCase();
+        if (!nClean) return null;
+        return Object.values(cloudCompMap).find((x) => String(x.name || '').trim().toLowerCase() === nClean) || null;
+      };
 
       const pubCompEvs = allEvs
-        .filter((ev) => ev.event_name === 'competition_published' && ev.properties && (ev.properties.competition_id || ev.properties.name))
+        .filter(
+          (ev) =>
+            ev.event_name === 'competition_published' &&
+            ev.properties &&
+            (ev.properties.comp_id || ev.properties.competition_id || ev.properties.name)
+        )
         .slice()
         .reverse();
 
       for (const ev of pubCompEvs) {
         const p = ev.properties;
-        const cid = String(p.competition_id || ev.id);
-        cloudCompMap[cid] = {
-          id: cid,
+        const cid = String(p.comp_id || p.competition_id || ev.id);
+        const rawEnrolled = Array.isArray(p.enrolled_teams)
+          ? p.enrolled_teams.filter(Boolean)
+          : Array.isArray(p.enrolledTeams)
+          ? p.enrolledTeams.filter(Boolean)
+          : [];
+        const existingByName = findCompInMap(cid, p.name);
+        const targetKey = existingByName ? String(existingByName.id) : cid;
+        cloudCompMap[targetKey] = {
+          id: targetKey,
           name: p.name || 'Community Competition',
           type: p.type || 'Grassroots Tournament',
           season: p.season || '2026/27',
-          teams: +p.teams || (p.enrolledTeams ? p.enrolledTeams.length : 8),
+          teams: Math.max(+p.teams || 0, rawEnrolled.length),
           format: p.format || '11-a-side',
           area: p.area || 'Lagos',
           venue: p.venue || 'Lagos Pitch',
           fee: p.fee || 'Free',
           prize: p.prize || '',
           verified: Boolean(p.verified),
-          verificationRequested: Boolean(p.verificationRequested),
+          verificationRequested: Boolean(
+            p.verification_requested !== undefined ? p.verification_requested : p.verificationRequested
+          ),
           desc: p.desc || '',
-          rulesDoc: p.rulesDoc || null,
-          enrolledTeams: Array.isArray(p.enrolledTeams) ? p.enrolledTeams : [],
+          rulesDoc: p.rulesDoc || (existingByName && existingByName.rulesDoc) || null,
+          enrolledTeams: rawEnrolled.length ? rawEnrolled : (existingByName && existingByName.enrolledTeams) || [],
+          useGroups: Boolean(p.use_groups !== undefined ? p.use_groups : p.useGroups),
+          groupNames: Array.isArray(p.group_names)
+            ? p.group_names
+            : Array.isArray(p.groupNames)
+            ? p.groupNames
+            : [],
+          teamGroups:
+            p.team_groups && typeof p.team_groups === 'object'
+              ? p.team_groups
+              : p.teamGroups && typeof p.teamGroups === 'object'
+              ? p.teamGroups
+              : {},
           standings: Array.isArray(p.standings) ? p.standings : [],
           org: p.org || 'Organiser',
           creator_id: p.creator_id || '',
@@ -1717,17 +1793,92 @@ const FCData = {
         };
       }
 
-      // Also merge local custom competitions
+      // Apply competition updates, team/group changes, and verification badge changes chronologically
+      const updCompEvs = allEvs
+        .filter(
+          (ev) =>
+            ['competition_updated', 'comp_verification_requested', 'comp_verification_toggled'].includes(ev.event_name) &&
+            ev.properties
+        )
+        .slice()
+        .reverse();
+      for (const ev of updCompEvs) {
+        const p = ev.properties;
+        const target = findCompInMap(p.comp_id || p.competition_id, p.name);
+        if (!target) continue;
+        if (ev.event_name === 'comp_verification_requested') {
+          target.verificationRequested = true;
+        } else if (ev.event_name === 'comp_verification_toggled') {
+          target.verified = Boolean(p.verified);
+          if (target.verified) target.verificationRequested = false;
+        } else {
+          const updTeams = Array.isArray(p.enrolled_teams)
+            ? p.enrolled_teams.filter(Boolean)
+            : Array.isArray(p.enrolledTeams)
+            ? p.enrolledTeams.filter(Boolean)
+            : null;
+          if (updTeams) {
+            target.enrolledTeams = updTeams;
+            target.teams = Math.max(+p.teams || 0, updTeams.length);
+          }
+          if (p.use_groups !== undefined || p.useGroups !== undefined) {
+            target.useGroups = Boolean(p.use_groups !== undefined ? p.use_groups : p.useGroups);
+          }
+          const gNames = Array.isArray(p.group_names) ? p.group_names : Array.isArray(p.groupNames) ? p.groupNames : null;
+          if (gNames) target.groupNames = gNames;
+          const tGroups =
+            p.team_groups && typeof p.team_groups === 'object'
+              ? p.team_groups
+              : p.teamGroups && typeof p.teamGroups === 'object'
+              ? p.teamGroups
+              : null;
+          if (tGroups) target.teamGroups = tGroups;
+          if (p.verified !== undefined) target.verified = Boolean(p.verified);
+          if (p.verification_requested !== undefined) target.verificationRequested = Boolean(p.verification_requested);
+        }
+      }
+
+      // Merge local custom competitions without overwriting cloud enrolledTeams with stale empty arrays
       try {
         const localComps = JSON.parse(localStorage.getItem('fc_custom_comps') || '[]');
         for (const lc of localComps) {
           if (!lc || !lc.name) continue;
-          const cid = String(lc.id);
-          if (!cloudCompMap[cid]) cloudCompMap[cid] = lc;
+          const existing = findCompInMap(lc.id, lc.name);
+          if (!existing) {
+            cloudCompMap[String(lc.id)] = lc;
+          } else {
+            if ((!existing.enrolledTeams || !existing.enrolledTeams.length) && Array.isArray(lc.enrolledTeams) && lc.enrolledTeams.length) {
+              existing.enrolledTeams = lc.enrolledTeams;
+            }
+            if (!existing.rulesDoc && lc.rulesDoc) existing.rulesDoc = lc.rulesDoc;
+            if (!existing.useGroups && lc.useGroups) existing.useGroups = lc.useGroups;
+            if ((!existing.groupNames || !existing.groupNames.length) && Array.isArray(lc.groupNames) && lc.groupNames.length) {
+              existing.groupNames = lc.groupNames;
+            }
+            if ((!existing.teamGroups || !Object.keys(existing.teamGroups).length) && lc.teamGroups && Object.keys(lc.teamGroups).length) {
+              existing.teamGroups = lc.teamGroups;
+            }
+          }
         }
       } catch (e) {}
 
-      for (const cc of Object.values(cloudCompMap)) {
+      // Ensure any team that has already played/scheduled a fixture in a competition is included in enrolledTeams
+      const allCompList = Object.values(cloudCompMap).reverse();
+      for (const cc of allCompList) {
+        cc.enrolledTeams = Array.isArray(cc.enrolledTeams) ? cc.enrolledTeams.filter(Boolean) : [];
+        if (window.fixtures && fixtures.length) {
+          const cNameLow = String(cc.name || '').trim().toLowerCase();
+          for (const fx of fixtures) {
+            if (String(fx.comp || '').trim().toLowerCase() !== cNameLow) continue;
+            for (const sideName of [fx.h, fx.a]) {
+              const cleanT = String(sideName || '').trim();
+              if (cleanT && !cc.enrolledTeams.some((et) => String(et).trim().toLowerCase() === cleanT.toLowerCase())) {
+                cc.enrolledTeams.push(cleanT);
+              }
+            }
+          }
+        }
+        cc.teams = Math.max(+cc.teams || 0, cc.enrolledTeams.length);
         const matchesAuth = Boolean(
           (authId && cc.creator_id && String(cc.creator_id) === authId) ||
             (authEmail && cc.creator_email && cc.creator_email === authEmail)
@@ -1874,7 +2025,8 @@ const FCData = {
       await Promise.all(
         tables.map(async (t) => {
           try {
-            const res = await fetch(`${baseUrl}/rest/v1/${t}?select=*&order=created_at.desc&limit=100`, {
+            const rowLim = t === 'app_events' ? 500 : 150;
+            const res = await fetch(`${baseUrl}/rest/v1/${t}?select=*&order=created_at.desc&limit=${rowLim}`, {
               headers,
               cache: 'no-store'
             });
@@ -2008,7 +2160,7 @@ const FCData = {
         }
       });
       navigator.serviceWorker
-        .register('./sw.js?v=28', { updateViaCache: 'none' })
+        .register('./sw.js?v=29', { updateViaCache: 'none' })
         .then((reg) => {
           this.swReady = true;
           if (reg && typeof reg.update === 'function') reg.update();

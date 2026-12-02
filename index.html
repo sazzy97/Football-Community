@@ -2587,6 +2587,180 @@ SC.ticketPass=arg=>{
   </div>`;
 };
 
+const COMP_GROUP_POOL=['Group A','Group B','Group C','Group D','Group E','Group F','Group G','Group H'];
+const parseScorePair=sc=>{
+  const m=String(sc||'').trim().match(/^(\d+)\s*[:\-–]\s*(\d+)$/);
+  return m?[parseInt(m[1],10),parseInt(m[2],10)]:null;
+};
+const isKnockoutStage=st=>{
+  const v=String(st||'').trim().toLowerCase();
+  return ['round of 16','quarter-final','semi-final','third place','final','knockout'].includes(v);
+};
+const getCompTeamGroup=(c,teamName)=>{
+  if(!c||!c.teamGroups||!teamName)return '';
+  if(c.teamGroups[teamName])return c.teamGroups[teamName];
+  const low=String(teamName).trim().toLowerCase();
+  const hit=Object.keys(c.teamGroups).find(k=>k.trim().toLowerCase()===low);
+  return hit?c.teamGroups[hit]:'';
+};
+const getCompAllTeams=c=>{
+  if(!c)return [];
+  const out=[];
+  const seen=new Set();
+  const add=nm=>{
+    const clean=String(nm||'').trim();
+    if(!clean||seen.has(clean.toLowerCase()))return;
+    seen.add(clean.toLowerCase());
+    out.push(clean);
+  };
+  (c.enrolledTeams||[]).forEach(add);
+  const cNameLow=String(c.name||'').trim().toLowerCase();
+  if(cNameLow){
+    fixtures.forEach(f=>{
+      if(String(f.comp||'').trim().toLowerCase()===cNameLow){
+        add(f.h);
+        add(f.a);
+      }
+    });
+  }
+  return out;
+};
+const computeCompStandings=c=>{
+  const allTeams=getCompAllTeams(c);
+  const statsMap={};
+  const h2h={};
+  const ensureTeam=nm=>{
+    const clean=String(nm||'').trim();
+    const k=clean.toLowerCase();
+    if(!statsMap[k]){
+      statsMap[k]={key:k,name:clean,p:0,w:0,d:0,l:0,gf:0,ga:0,gd:0,pts:0};
+    }
+    return statsMap[k];
+  };
+  allTeams.forEach(ensureTeam);
+  const cNameLow=String((c&&c.name)||'').trim().toLowerCase();
+  let completedCount=0;
+  fixtures.forEach(f=>{
+    if(String(f.comp||'').trim().toLowerCase()!==cNameLow)return;
+    const eff=getEffectiveMatchStatus(f);
+    if(eff!=='Completed'||isKnockoutStage(f.stage))return;
+    const pair=parseScorePair(f.sc);
+    if(!pair)return;
+    const [hg,ag]=pair;
+    const ht=ensureTeam(f.h);
+    const at=ensureTeam(f.a);
+    completedCount++;
+    ht.p++;at.p++;
+    ht.gf+=hg;ht.ga+=ag;
+    at.gf+=ag;at.ga+=hg;
+    h2h[ht.key]=h2h[ht.key]||{};
+    h2h[at.key]=h2h[at.key]||{};
+    h2h[ht.key][at.key]=h2h[ht.key][at.key]||{pts:0,gd:0};
+    h2h[at.key][ht.key]=h2h[at.key][ht.key]||{pts:0,gd:0};
+    h2h[ht.key][at.key].gd+=(hg-ag);
+    h2h[at.key][ht.key].gd+=(ag-hg);
+    if(hg>ag){
+      ht.w++;ht.pts+=3;at.l++;
+      h2h[ht.key][at.key].pts+=3;
+    }else if(hg<ag){
+      at.w++;at.pts+=3;ht.l++;
+      h2h[at.key][ht.key].pts+=3;
+    }else{
+      ht.d++;at.d++;ht.pts+=1;at.pts+=1;
+      h2h[ht.key][at.key].pts+=1;
+      h2h[at.key][ht.key].pts+=1;
+    }
+    ht.gd=ht.gf-ht.ga;
+    at.gd=at.gf-at.ga;
+  });
+  const sortRows=list=>list.slice().sort((a,b)=>{
+    if(b.pts!==a.pts)return b.pts-a.pts;
+    if(b.gd!==a.gd)return b.gd-a.gd;
+    if(b.gf!==a.gf)return b.gf-a.gf;
+    const ab=(h2h[a.key]&&h2h[a.key][b.key])||null;
+    const ba=(h2h[b.key]&&h2h[b.key][a.key])||null;
+    if(ab&&ba){
+      if(ba.pts!==ab.pts)return ba.pts-ab.pts;
+      if(ba.gd!==ab.gd)return ba.gd-ab.gd;
+    }
+    return a.name.localeCompare(b.name);
+  });
+  const allRows=Object.values(statsMap);
+  const tg=c&&c.teamGroups&&typeof c.teamGroups==='object'?c.teamGroups:{};
+  const assignedVals=Object.values(tg).filter(Boolean);
+  const hasGroups=Boolean(c&&(c.useGroups||assignedVals.length>0));
+  if(hasGroups){
+    const gOrder=[];
+    const addG=g=>{if(g&&!gOrder.includes(g))gOrder.push(g)};
+    (c.groupNames||[]).forEach(addG);
+    assignedVals.forEach(addG);
+    if(!gOrder.length){addG('Group A');addG('Group B');}
+    const bucket={};
+    gOrder.forEach(g=>bucket[g]=[]);
+    const unassigned=[];
+    allRows.forEach(r=>{
+      const grp=getCompTeamGroup(c,r.name);
+      if(grp&&bucket[grp])bucket[grp].push(r);
+      else if(grp){bucket[grp]=[r];gOrder.push(grp);}
+      else unassigned.push(r);
+    });
+    const groups=gOrder.map(g=>({name:g,rows:sortRows(bucket[g]||[])}));
+    if(unassigned.length)groups.push({name:'Unassigned Teams',rows:sortRows(unassigned),unassigned:true});
+    return {hasGroups:true,groups,rows:sortRows(allRows),completedCount,allTeams};
+  }
+  return {hasGroups:false,groups:[],rows:sortRows(allRows),completedCount,allTeams};
+};
+const renderStandingsTableCard=(title,rows,isGroupCard=false,isUnassigned=false)=>{
+  const fmtGd=v=>v>0?`+${v}`:String(v);
+  return `
+  <div class="card" style="overflow-x:auto;margin-bottom:12px;padding:12px">
+    ${title?`<div class="row sp" style="margin-bottom:8px">
+      <div class="row" style="gap:8px"><span class="tag ${isUnassigned?'warn':'gold'}">${title}</span><span class="small muted">${rows.length} team${rows.length===1?'':'s'}</span></div>
+      ${isGroupCard&&!isUnassigned&&rows.length>=3?`<span class="small muted" style="font-size:11px">● Top 2 qualify</span>`:''}
+    </div>`:''}
+    ${rows.length?`
+      <table style="width:100%;min-width:330px;border-collapse:collapse;font-size:12.5px">
+        <thead>
+          <tr style="border-bottom:1px solid var(--line);color:var(--muted);font-size:11px;text-align:center">
+            <th style="text-align:left;padding:6px 4px;width:22px">#</th>
+            <th style="text-align:left;padding:6px 4px">Team</th>
+            <th style="padding:6px 3px">P</th>
+            <th style="padding:6px 3px">W</th>
+            <th style="padding:6px 3px">D</th>
+            <th style="padding:6px 3px">L</th>
+            <th style="padding:6px 3px">GF</th>
+            <th style="padding:6px 3px">GA</th>
+            <th style="padding:6px 3px">GD</th>
+            <th style="padding:6px 4px;text-align:right">Pts</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.map((r,i)=>{
+            const topSpot=isGroupCard&&!isUnassigned&&rows.length>=3&&i<2;
+            return `<tr style="border-bottom:1px solid var(--line);text-align:center">
+              <td style="text-align:left;padding:8px 4px;font-weight:700;color:${topSpot?'var(--ok)':'var(--muted)'}">${i+1}</td>
+              <td style="text-align:left;padding:8px 4px">
+                <div class="row" style="gap:6px;flex-wrap:nowrap">
+                  ${crest(r.name,20)}
+                  <b style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:128px">${r.name}</b>
+                </div>
+              </td>
+              <td style="padding:8px 3px">${r.p}</td>
+              <td style="padding:8px 3px">${r.w}</td>
+              <td style="padding:8px 3px">${r.d}</td>
+              <td style="padding:8px 3px">${r.l}</td>
+              <td style="padding:8px 3px">${r.gf}</td>
+              <td style="padding:8px 3px">${r.ga}</td>
+              <td style="padding:8px 3px;font-weight:600;color:${r.gd>0?'var(--ok)':r.gd<0?'var(--bad)':'var(--muted)'}">${fmtGd(r.gd)}</td>
+              <td style="padding:8px 4px;text-align:right"><b style="font-size:13.5px;color:var(--brand)">${r.pts}</b></td>
+            </tr>`;
+          }).join('')}
+        </tbody>
+      </table>
+    `:`<div class="sub small" style="text-align:center;padding:12px">No teams assigned to ${title} yet.</div>`}
+  </div>`;
+};
+
 SC.comp=id=>{
   const c=findComp(id);
   if(!c)return `${hdr('Competition')}<div class="card" style="text-align:center;padding:32px 16px"><p>Competition not found.</p><button class="btn sm" onclick="tab('events')">Browse Competitions</button></div>`;
@@ -2596,8 +2770,9 @@ SC.comp=id=>{
   const cFixtures=fixtures.filter(f=>(f.comp||'').toLowerCase()===c.name.toLowerCase());
   cFixtures.forEach(f=>getEffectiveMatchStatus(f));
   const cResults=cFixtures.filter(f=>f.s==='Completed');
-  const enrolled=c.enrolledTeams||[];
-  const compStandings=(c.standings&&c.standings.length)?c.standings:(enrolled.length?enrolled.map(t=>[t,0,0,0,0,0,0]):[]);
+  const stData=computeCompStandings(c);
+  const enrolled=stData.allTeams;
+  if(enrolled.length>(c.enrolledTeams||[]).length)c.enrolledTeams=[...enrolled];
 
   const orgConsole=isCreator?`
     <div class="card" style="border:1.5px solid var(--accent);background:var(--surface2);margin-bottom:14px">
@@ -2605,10 +2780,10 @@ SC.comp=id=>{
         <span class="tag gold">${ic('trophy')} Organiser Console</span>
         <span class="small muted">You created this</span>
       </div>
-      <div class="sub small" style="margin:6px 0 12px">Manage fixtures, teams, and verification for ${c.name}.</div>
+      <div class="sub small" style="margin:6px 0 12px">Manage fixtures, enrolled teams, group stages, and verification for ${c.name}.</div>
       <div class="col" style="gap:8px">
         <button class="btn sm" onclick="startCreateFixture('${c.name.replace(/'/g,"\\'")}')">${ic('plus')}Add Fixtures to ${c.name}</button>
-        <button class="btn sm ghost" onclick="startManageCompTeams('${c.id}')">${ic('users')}Manage Enrolled Teams (${enrolled.length})</button>
+        <button class="btn sm ghost" onclick="startManageCompTeams('${c.id}')">${ic('users')}Manage Teams &amp; Groups (${enrolled.length})</button>
         ${!c.verified?(!c.verificationRequested?`<button class="btn sm ghost" style="color:var(--brand)" onclick="requestCompVerification('${c.id}')">${ic('shield')}Request "Verified Competition" Badge</button>`:`<div class="card small warn" style="text-align:center;padding:8px">${ic('clock')} Verification Badge Requested · Pending Admin Review</div>`):''}
       </div>
     </div>
@@ -2645,38 +2820,42 @@ SC.comp=id=>{
         </div>
       `}
     `,
-    Standings: compStandings.length ? `
-      <div class="card" style="overflow-x:auto">
-        <table style="width:100%;min-width:320px">
-          <tr><th>#</th><th>Team</th><th>P</th><th>W</th><th>D</th><th>L</th><th>GF</th><th>GA</th><th>GD</th><th>Pts</th></tr>
-          ${compStandings.map((r,i)=>`<tr><td>${i+1}</td><td><b>${r[0]}</b></td><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td><td>${r[4]}</td><td>${r[5]}</td><td>${r[6]}</td><td>${r[5]-r[6]}</td><td><b>${r[2]*3+r[3]}</b></td></tr>`).join('')}
-        </table>
+    Standings: enrolled.length ? `
+      <div class="row sp" style="margin-bottom:10px">
+        <span class="small muted">📊 ${stData.completedCount} completed result${stData.completedCount===1?'':'s'} · W=3, D=1, L=0</span>
+        ${isCreator?`<button class="btn sm ghost" style="padding:5px 10px;font-size:12px" onclick="startManageCompTeams('${c.id}')">⚙️ ${stData.hasGroups?'Edit Groups':'Set Up Groups'}</button>`:''}
       </div>
-      <p class="small muted" style="margin-top:8px">Standings automatically update based on match results.</p>
+      ${stData.hasGroups
+        ? stData.groups.map(g=>renderStandingsTableCard(g.name,g.rows,true,Boolean(g.unassigned))).join('')
+        : renderStandingsTableCard('League / Tournament Table',stData.rows,false,false)}
+      <p class="small muted" style="margin-top:6px">Standings automatically calculate Points, Goal Difference (GD), Goals For (GF), and Head-to-Head from completed match scores.</p>
     ` : `
       <div class="card" style="text-align:center;padding:24px">
         <div class="b">No standings recorded yet</div>
-        <div class="sub small" style="margin-top:4px">Standings table will calculate points when teams enroll and complete matches.</div>
-        ${isCreator?`<button class="btn sm" style="margin-top:12px" onclick="startManageCompTeams('${c.id}')">${ic('plus')}Enroll Teams</button>`:''}
+        <div class="sub small" style="margin-top:4px">Enroll teams (and optionally assign them into Group A, Group B, etc.) to generate live standings.</div>
+        ${isCreator?`<button class="btn sm" style="margin-top:12px" onclick="startManageCompTeams('${c.id}')">${ic('plus')}Enroll Teams &amp; Set Up Groups</button>`:''}
       </div>
     `,
     Teams: `
       <div class="row sp" style="margin-bottom:10px">
         <h2 class="sec" style="margin:0">Enrolled Teams (${enrolled.length})</h2>
-        ${isCreator?`<button class="btn sm ghost" onclick="startManageCompTeams('${c.id}')">${ic('plus')}Manage Teams</button>`:''}
+        ${isCreator?`<button class="btn sm ghost" onclick="startManageCompTeams('${c.id}')">${ic('plus')}Manage Teams &amp; Groups</button>`:''}
       </div>
       ${enrolled.length ? `
         <div class="list">
           ${enrolled.map(tName=>{
+            const grp=getCompTeamGroup(c,tName);
             const regTeam=teams.find(x=>x.name.toLowerCase()===tName.toLowerCase());
-            if(regTeam)return teamCard(regTeam);
-            return `<div class="card row">${crest(tName,42)}<div class="grow"><div class="b">${tName}</div><div class="sub small">${c.format||'11-a-side'} · Enrolled Squad</div></div><span class="tag">Enrolled</span></div>`;
+            if(regTeam){
+              return `<div class="card row" onclick="go('team','${regTeam.id}')">${regTeam.logo?`<img src="${regTeam.logo}" style="width:44px;height:44px;border-radius:12px;object-fit:cover;border:1.5px solid var(--accent);flex:none;box-shadow:var(--sh-1)">`:crest(regTeam.name,44)}<div class="grow"><div class="b">${regTeam.name}</div><div class="sub">${regTeam.loc} · ${regTeam.fmt} · ${regTeam.m} members</div></div>${grp?`<span class="tag gold">${grp}</span>`:`<span class="tag ok">Registered</span>`}</div>`;
+            }
+            return `<div class="card row">${crest(tName,42)}<div class="grow"><div class="b">${tName}</div><div class="sub small">${c.format||'11-a-side'} · Enrolled Squad</div></div><span class="tag ${grp?'gold':''}">${grp||'Enrolled'}</span></div>`;
           }).join('')}
         </div>
       ` : `
         <div class="card" style="text-align:center;padding:24px">
           <div class="b">No teams enrolled yet</div>
-          <div class="sub small" style="margin-top:4px">Team captains can enroll their teams in this competition.</div>
+          <div class="sub small" style="margin-top:4px">Tap Manage Teams &amp; Groups to add participating clubs.</div>
           ${isCreator?`<button class="btn sm" style="margin-top:12px" onclick="startManageCompTeams('${c.id}')">${ic('plus')}Enroll Teams</button>`:''}
         </div>
       `}
@@ -4066,7 +4245,7 @@ SC.activity=()=>{
     <div class="row sp small muted" style="margin-bottom:8px"><span>${ic('pin')} ${c.venue||c.area||'Lagos'}</span><span>${(c.enrolledTeams||[]).length||c.teams||0} enrolled teams</span></div>
     <div class="col" style="gap:8px">
       <button class="btn sm" onclick="go('comp','${c.id}')">Open Competition Console</button>
-      <button class="btn sm ghost" onclick="startManageCompTeams('${c.id}')">${ic('users')}Manage Enrolled Teams</button>
+      <button class="btn sm ghost" onclick="startManageCompTeams('${c.id}')">${ic('users')}Manage Teams &amp; Groups</button>
       <button class="btn sm ghost" onclick="startCreateFixture('${c.name.replace(/'/g,"\\'")}')">${ic('plus')}Add Fixtures</button>
       <button class="btn sm ghost" onclick="openShare('comp','${c.id}')">${ic('share')}Share Competition Link</button>
     </div>
@@ -4443,8 +4622,8 @@ SC.notifs=()=>{
 };
 
 /* ===== Real Fixture & Event Creation (Organiser Flows — Single & Multi-Fixture Batch Publishing) ===== */
-const makeFixtureDraftRow=(defVenue,defDate,defTime)=>({
- h:'',a:'',v:defVenue||"Teslim Balogun Stadium, Surulere",date:defDate||'Sat 28 Nov',time:defTime||'16:00–17:30',status:'Upcoming',score:''
+const makeFixtureDraftRow=(defVenue,defDate,defTime,defStage)=>({
+ h:'',a:'',v:defVenue||"Teslim Balogun Stadium, Surulere",date:defDate||'Sat 28 Nov',time:defTime||'16:00–17:30',status:'Upcoming',score:'',stage:defStage||'Group Stage'
 });
 const startCreateFixture=(compName,resetDraft)=>{
  if(!requireAuth('publish match fixtures'))return;
@@ -4470,7 +4649,20 @@ const getCompByName=name=>{
  return n?(comps.find(c=>String(c.name||'').trim().toLowerCase()===n)||null):null;
 };
 const getCompDefaultVenue=name=>{const c=getCompByName(name);return c&&c.venue?String(c.venue):''};
-const getCompEnrolledTeams=name=>{const c=getCompByName(name);return c&&Array.isArray(c.enrolledTeams)?c.enrolledTeams.filter(Boolean):[]};
+const getCompEnrolledTeams=name=>{const c=getCompByName(name);return c?getCompAllTeams(c):[]};
+const fixtureStageField=(idx,o,compName)=>{
+ const c=getCompByName(compName);
+ if(!c||String(compName||'').toLowerCase()==='friendly match')return '';
+ const cur=o.stage||(c.type==='League Table'?'League Match':'Group Stage');
+ const stages=c.type==='League Table'
+   ?['League Match','Final']
+   :['Group Stage','Round of 16','Quarter-Final','Semi-Final','Third Place','Final'];
+ const chg=idx>=0
+   ?`S.form.frows[${idx}].stage=this.value;DraftManager.save('fixture',S.form)`
+   :`S.form.fstage=this.value`;
+ const val=idx>=0?cur:(o.fstage||cur);
+ return `<div class="field">Match round / stage<select onchange="${chg}">${stages.map(st=>`<option value="${escAttr(st)}" ${st===val?'selected':''}>${st}${st==='Group Stage'||st==='League Match'?' (Counts in Standings)':' (Knockout)'}</option>`).join('')}</select></div>`;
+};
 const setFixtureComp=val=>{
  S.form=S.form||{};
  S.form.fcomp=val;
@@ -4515,9 +4707,10 @@ const fixtureTeamField=(label,side,idx,o,compName,placeholder)=>{
  }
  const inList=enrolled.includes(val);
  const showOther=other||(val&&!inList);
+ const compObj=getCompByName(compName);
  return `<div class="field grow">${label}<select onchange="setFixtureTeam(${idx},'${side}',this.value)">
    <option value="" ${!val&&!showOther?'selected':''} disabled>Select enrolled team</option>
-   ${enrolled.map(t=>`<option value="${escAttr(t)}" ${t===val&&!showOther?'selected':''}>${escAttr(t)}</option>`).join('')}
+   ${enrolled.map(t=>{const g=compObj?getCompTeamGroup(compObj,t):'';return `<option value="${escAttr(t)}" ${t===val&&!showOther?'selected':''}>${escAttr(t)}${g?' ('+escAttr(g)+')':''}</option>`}).join('')}
    <option value="__other__" ${showOther?'selected':''}>Other team (type name)…</option>
  </select>${showOther?`<input style="margin-top:8px" value="${escAttr(val)}" oninput="setFixtureTeamText(${idx},'${side}',this.value)" placeholder="${placeholder}">`:''}</div>`;
 };
@@ -4542,7 +4735,7 @@ const openEditFixture=id=>{
  S.editingFixtureId=f.id;
  const parts=(f.t||'Sat 28 Nov · 16:00').split('·');
  const pVal=+f.price||parseFee(f.fee);
- S.form={fh:f.h,fa:f.a,fcomp:f.comp||(comps[0]?comps[0].name:'Friendly Match'),fvenue:f.v,fdate:(parts[0]||'Sat 28 Nov').trim(),ftime:(parts[1]||'16:00–17:30').trim(),ffree:pVal===0,fprice:pVal||1500,fstatus:f.s||'Upcoming',fscore:f.sc||''};
+ S.form={fh:f.h,fa:f.a,fcomp:f.comp||(comps[0]?comps[0].name:'Friendly Match'),fvenue:f.v,fdate:(parts[0]||'Sat 28 Nov').trim(),ftime:(parts[1]||'16:00–17:30').trim(),ffree:pVal===0,fprice:pVal||1500,fstatus:f.s||'Upcoming',fscore:f.sc||'',fstage:f.stage||'Group Stage'};
  go('createFixture');
 };
 SC.createFixture=()=>{
@@ -4555,6 +4748,7 @@ SC.createFixture=()=>{
    if(!f.fstatus)f.fstatus='Upcoming';
    return `${hdr('Edit match fixture')}
    ${fixtureCompField(f)}
+   ${fixtureStageField(-1,f,f.fcomp)}
    <div class="row">
      ${fixtureTeamField('Home team','h',-1,f,f.fcomp,'e.g. Reality FA')}
      ${fixtureTeamField('Away team','a',-1,f,f.fcomp,'e.g. Toteola FC')}
@@ -4589,6 +4783,7 @@ SC.createFixture=()=>{
        <span class="tag gold">Fixture #${idx+1}</span>
        ${f.frows.length>1?`<button type="button" class="small b" style="color:var(--bad)" onclick="removeFixtureDraftRow(${idx})">Remove</button>`:''}
      </div>
+     ${fixtureStageField(idx,r,f.fcomp)}
      <div class="row">
        ${fixtureTeamField('Home team','h',idx,r,f.fcomp,'e.g. Reality FA')}
        ${fixtureTeamField('Away team','a',idx,r,f.fcomp,'e.g. Toteola FC')}
@@ -4619,6 +4814,7 @@ function publishFixture(){
      item.h=(f.fh||item.h).trim();item.a=(f.fa||item.a).trim();item.comp=(f.fcomp||item.comp).trim();
      item.v=(f.fvenue||item.v).trim();item.t=kickoffStr;item.s=f.fstatus||'Upcoming';
      item.sc=item.s==='Upcoming'?'':(f.fscore||item.sc||'0 : 0');
+     item.stage=f.fstage||item.stage||'';
      item.price=priceVal;item.fee=feeLabel;
      if(window.FCData)FCData.updateFixture(item);
      S.editingFixtureId=null;
@@ -4647,7 +4843,7 @@ function publishFixture(){
    const st=r.status||'Upcoming';
    const item={
      id:fid,h:r.h.trim(),a:r.a.trim(),
-     t:kStr,s:st,sc:st==='Upcoming'?'':(r.score||'0 : 0'),
+     t:kStr,s:st,sc:st==='Upcoming'?'':(r.score||'0 : 0'),stage:r.stage||'',
      v:(r.v||"Teslim Balogun Stadium, Surulere").trim(),comp:compName,
      fee:feeLabel,price:priceVal,going:1,attended:0,tixSold:0,timeline:[],
      org:S.user.name||'Organiser',creator_id:creatorId,creator_email:creatorEmail,isMine:true,fromCloud:true
@@ -4832,6 +5028,9 @@ const startCreateComp=resetDraft=>{
       cvenue:'',
       ccapacity:'',
       c_enrolledTeams:[],
+      c_useGroups:false,
+      c_groupNames:['Group A','Group B'],
+      c_teamGroups:{},
       cfree:null,
       cfee:'',
       cprize:'',
@@ -4893,6 +5092,127 @@ const removeEnrolledTeam=idx=>{
   DraftManager.save('comp',S.form);
   render();
 };
+const ensureGroupFormState=(prefix)=>{
+  S.form=S.form||{};
+  const gKey=prefix+'_groupNames',tKey=prefix+'_teamGroups',uKey=prefix+'_useGroups';
+  if(!Array.isArray(S.form[gKey])||S.form[gKey].length<2){
+    S.form[gKey]=['Group A','Group B'];
+  }
+  if(!S.form[tKey]||typeof S.form[tKey]!=='object'){
+    S.form[tKey]={};
+  }
+  return {gKey,tKey,uKey,eKey:prefix+'_enrolledTeams'};
+};
+const saveGroupFormDraft=prefix=>{
+  if(prefix==='c')DraftManager.save('comp',S.form);
+};
+const toggleCompGroups=prefix=>{
+  const {gKey,tKey,uKey,eKey}=ensureGroupFormState(prefix);
+  S.form[uKey]=!S.form[uKey];
+  if(S.form[uKey]){
+    const enrolled=S.form[eKey]||[];
+    const gNames=S.form[gKey];
+    const perGroup=Math.max(1,Math.ceil(enrolled.length/gNames.length));
+    enrolled.forEach((t,i)=>{
+      if(!S.form[tKey][t]){
+        S.form[tKey][t]=gNames[Math.min(gNames.length-1,Math.floor(i/perGroup))];
+      }
+    });
+  }
+  saveGroupFormDraft(prefix);
+  render();
+};
+const addCompGroup=prefix=>{
+  const {gKey}=ensureGroupFormState(prefix);
+  const cur=S.form[gKey];
+  if(cur.length>=COMP_GROUP_POOL.length){toast('Maximum of 8 groups (Group A–H)');return}
+  const next=COMP_GROUP_POOL.find(g=>!cur.includes(g))||('Group '+(cur.length+1));
+  cur.push(next);
+  saveGroupFormDraft(prefix);
+  render();
+};
+const removeLastCompGroup=prefix=>{
+  const {gKey,tKey}=ensureGroupFormState(prefix);
+  const cur=S.form[gKey];
+  if(cur.length<=2){toast('Group stage requires at least 2 groups');return}
+  const removed=cur.pop();
+  Object.keys(S.form[tKey]).forEach(t=>{
+    if(S.form[tKey][t]===removed)S.form[tKey][t]=cur[0];
+  });
+  saveGroupFormDraft(prefix);
+  render();
+};
+const autoSplitCompGroups=prefix=>{
+  const {gKey,tKey,eKey}=ensureGroupFormState(prefix);
+  const enrolled=S.form[eKey]||[];
+  const gNames=S.form[gKey];
+  if(!enrolled.length){toast('Add teams first before splitting into groups');return}
+  const perGroup=Math.max(1,Math.ceil(enrolled.length/gNames.length));
+  enrolled.forEach((t,i)=>{
+    S.form[tKey][t]=gNames[Math.min(gNames.length-1,Math.floor(i/perGroup))];
+  });
+  saveGroupFormDraft(prefix);
+  toast(`Assigned ${enrolled.length} teams across ${gNames.length} groups ✓`);
+  render();
+};
+const setCompTeamGroupByIdx=(prefix,idx,grp)=>{
+  const {tKey,eKey}=ensureGroupFormState(prefix);
+  const enrolled=S.form[eKey]||[];
+  const tName=enrolled[idx];
+  if(!tName)return;
+  S.form[tKey][tName]=grp;
+  saveGroupFormDraft(prefix);
+  render();
+};
+const renderGroupAssignmentBox=prefix=>{
+  const {gKey,tKey,uKey,eKey}=ensureGroupFormState(prefix);
+  const useG=Boolean(S.form[uKey]);
+  const gNames=S.form[gKey];
+  const tGroups=S.form[tKey];
+  const enrolled=S.form[eKey]||[];
+  return `
+  <div class="card" style="margin-bottom:14px;background:var(--surface2)">
+    <div class="row sp" style="cursor:pointer" onclick="toggleCompGroups('${prefix}')">
+      <div class="grow">
+        <div class="b">Tournament Groups (Group A, B…)</div>
+        <div class="sub small">Divide enrolled teams into groups for automatic group standings</div>
+      </div>
+      <div class="tog ${useG?'on':''}"><i></i></div>
+    </div>
+    ${useG?`
+      <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)">
+        <div class="row sp" style="flex-wrap:wrap;gap:6px;margin-bottom:10px">
+          <div class="row" style="flex-wrap:wrap;gap:6px">
+            ${gNames.map(g=>{
+              const cnt=enrolled.filter(t=>tGroups[t]===g).length;
+              return `<span class="tag gold">${g} (${cnt})</span>`;
+            }).join('')}
+          </div>
+          <div class="row" style="gap:6px">
+            ${gNames.length<8?`<button type="button" class="chip" style="font-size:11.5px;padding:4px 10px" onclick="addCompGroup('${prefix}')">+ Group</button>`:''}
+            ${gNames.length>2?`<button type="button" class="chip" style="font-size:11.5px;padding:4px 10px" onclick="removeLastCompGroup('${prefix}')">− Group</button>`:''}
+          </div>
+        </div>
+        ${enrolled.length?`
+          <button type="button" class="btn sm ghost" style="width:100%;margin-bottom:10px" onclick="autoSplitCompGroups('${prefix}')">🎲 Auto-Split ${enrolled.length} Teams Equally (${gNames.join(', ')})</button>
+          <div class="list">
+            ${enrolled.map((t,idx)=>{
+              const curG=tGroups[t]||'';
+              return `<div class="row sp" style="padding:7px 10px;background:var(--surface);border:1px solid var(--line);border-radius:10px">
+                <div class="row" style="gap:8px;min-width:0">${crest(t,22)}<b class="small" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${t}</b></div>
+                <select style="width:auto;min-width:118px;padding:5px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface2);color:var(--text);font-size:12px;font-weight:600" onchange="setCompTeamGroupByIdx('${prefix}',${idx},this.value)">
+                  <option value="" ${!curG?'selected':''}>Select group…</option>
+                  ${gNames.map(g=>`<option value="${escAttr(g)}" ${curG===g?'selected':''}>${g}</option>`).join('')}
+                </select>
+              </div>`;
+            }).join('')}
+          </div>
+        `:`<div class="sub small">Enroll teams above first, then assign each team to Group A, Group B, etc.</div>`}
+      </div>
+    `:''}
+  </div>`;
+};
+
 SC.createComp=()=>{
   const f=S.form||{};
   f.csec=f.csec||'details';
@@ -4912,7 +5232,7 @@ SC.createComp=()=>{
 
     <div class="row">
       <div class="field grow">Tournament Structure
-        <select onchange="S.form.ctype=this.value;DraftManager.save('comp',S.form);render()">
+        <select onchange="S.form.ctype=this.value;if(this.value==='Group Stage + Knockout')S.form.c_useGroups=true;DraftManager.save('comp',S.form);render()">
           <option value="" disabled ${!f.ctype?'selected':''}>Select an option</option>
           ${compTypes.map(t=>`<option value="${t}" ${f.ctype===t?'selected':''}>${t}</option>`).join('')}
         </select>
@@ -4981,6 +5301,8 @@ SC.createComp=()=>{
         <button type="button" class="btn sm ghost" style="height:38px;box-sizing:border-box;border-radius:999px;padding:0 16px;white-space:nowrap;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;margin:0" onclick="addCustomEnrollTeam()">${ic('plus')}Add Team</button>
       </div>
     </div>
+
+    ${renderGroupAssignmentBox('c')}
 
     <div class="row">
       <div class="field grow">Team Entry Fee
@@ -5102,6 +5424,9 @@ function submitCreateComp(){
     desc:f.cdesc||(f.rulesDoc?('Official rules document attached ('+f.rulesDoc.name+').'):'Community football tournament in Lagos.'),
     rulesDoc:f.rulesDoc||null,
     enrolledTeams:enrolled,
+    useGroups:Boolean(f.c_useGroups),
+    groupNames:f.c_useGroups?(f.c_groupNames||['Group A','Group B']):[],
+    teamGroups:f.c_useGroups?(f.c_teamGroups||{}):{},
     standings:initialStandings,
     org:S.user.name||'Community Organiser',
     creator_id:creatorId,
@@ -5142,10 +5467,8 @@ const requestCompVerification=id=>{
   if(!c)return;
   c.verificationRequested=true;
   if(window.FCData){
-    FCData.persistLocal();
-    if(FCData.record){
-      FCData.record('app_events',{event_name:'comp_verification_requested',screen:'comp',properties:{comp_id:String(c.id),name:c.name}});
-    }
+    if(typeof FCData.updateCompetition==='function')FCData.updateCompetition(c);
+    else FCData.persistLocal();
   }
   render();
   toast('Verification request submitted for admin review ✓');
@@ -5157,10 +5480,8 @@ const toggleCompVerification=id=>{
   c.verified=!c.verified;
   if(c.verified)c.verificationRequested=false;
   if(window.FCData){
-    FCData.persistLocal();
-    if(FCData.record){
-      FCData.record('app_events',{event_name:'comp_verification_toggled',screen:'comp',properties:{comp_id:String(c.id),name:c.name,verified:c.verified}});
-    }
+    if(typeof FCData.updateCompetition==='function')FCData.updateCompetition(c);
+    else FCData.persistLocal();
   }
   render();
   toast(c.verified?'Verified Badge granted to '+c.name+' ✓':'Verified Badge revoked');
@@ -5170,9 +5491,16 @@ const startManageCompTeams=id=>{
   const c=findComp(id);
   if(!c)return;
   S.managingCompId=c.id;
+  const allT=getCompAllTeams(c);
+  const existingTg=c.teamGroups&&typeof c.teamGroups==='object'?{...c.teamGroups}:{};
+  const hasG=Boolean(c.useGroups||Object.values(existingTg).some(Boolean));
+  const gNames=Array.isArray(c.groupNames)&&c.groupNames.length>=2?[...c.groupNames]:['Group A','Group B'];
   S.form={
-    m_enrolledTeams:[...(c.enrolledTeams||[])],
-    m_capacity:c.teams||8
+    m_enrolledTeams:allT,
+    m_capacity:Math.max(+c.teams||8,allT.length),
+    m_useGroups:hasG,
+    m_groupNames:gNames,
+    m_teamGroups:existingTg
   };
   go('manageCompTeams');
 };
@@ -5213,28 +5541,38 @@ const removeManageCompTeam=idx=>{
 const saveManagedCompTeams=()=>{
   const c=findComp(S.managingCompId);
   if(!c)return;
-  const enrolled=S.form.m_enrolledTeams||[];
+  const enrolled=(S.form.m_enrolledTeams||[]).filter(Boolean);
   c.enrolledTeams=[...enrolled];
   c.teams=enrolled.length;
-  c.standings=c.standings||[];
-  enrolled.forEach(t=>{
-    if(!c.standings.find(row=>row[0]===t)){
-      c.standings.push([t,0,0,0,0,0,0]);
-    }
-  });
-  if(window.FCData)FCData.persistLocal();
+  c.useGroups=Boolean(S.form.m_useGroups);
+  if(c.useGroups){
+    c.groupNames=Array.isArray(S.form.m_groupNames)&&S.form.m_groupNames.length>=2?[...S.form.m_groupNames]:['Group A','Group B'];
+    const cleanedGroups={};
+    const rawTg=S.form.m_teamGroups||{};
+    enrolled.forEach(t=>{
+      if(rawTg[t])cleanedGroups[t]=rawTg[t];
+    });
+    c.teamGroups=cleanedGroups;
+  }else{
+    c.groupNames=[];
+    c.teamGroups={};
+  }
+  if(window.FCData){
+    if(typeof FCData.updateCompetition==='function')FCData.updateCompetition(c);
+    else FCData.persistLocal();
+  }
   back();
-  toast('Enrolled teams updated ('+enrolled.length+' teams) ✓');
+  toast(c.useGroups?`Saved ${enrolled.length} teams & group stage setup ✓`:`Enrolled teams updated (${enrolled.length} teams) ✓`);
 };
 
 SC.manageCompTeams=()=>{
   const c=findComp(S.managingCompId);
-  if(!c)return `${hdr('Manage Teams')}<div class="card">Competition not found</div>`;
+  if(!c)return `${hdr('Manage Teams & Groups')}<div class="card">Competition not found</div>`;
   const f=S.form||{};
   const enrolled=f.m_enrolledTeams||[];
-  const unselectedRegistered=teams.filter(t=>!enrolled.includes(t.name));
-  return `${hdr('Manage Enrolled Teams')}
-  <div class="note" style="margin-bottom:14px">Manage clubs and squads competing in <b>${c.name}</b> (${c.format||'11-a-side'} · ${c.season}).</div>
+  const unselectedRegistered=teams.filter(t=>!enrolled.some(et=>et.toLowerCase()===t.name.toLowerCase()));
+  return `${hdr('Manage Teams & Groups')}
+  <div class="note" style="margin-bottom:14px">Manage participating clubs and group stage draw for <b>${c.name}</b> (${c.format||'11-a-side'} · ${c.season}). Standings automatically calculate from completed match scores.</div>
   <div class="field" style="margin-bottom:8px">Currently Enrolled (${enrolled.length})</div>
   <div style="margin-bottom:14px">
     ${enrolled.length?enrolled.map((t,idx)=>`
@@ -5244,18 +5582,20 @@ SC.manageCompTeams=()=>{
       </span>
     `).join(''):'<div class="card small muted">No teams currently enrolled</div>'}
   </div>
+  ${unselectedRegistered.length?`
   <div class="field" style="margin-bottom:6px">Pick from registered teams</div>
   <div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:14px">
     ${unselectedRegistered.map(t=>`
-      <button type="button" class="chip" onclick="toggleManageCompTeam('${t.name}')">${ic('plus')} ${t.name}</button>
+      <button type="button" class="chip" onclick="toggleManageCompTeam('${escAttr(t.name).replace(/'/g,"\\'")}')">${ic('plus')} ${t.name}</button>
     `).join('')}
-  </div>
+  </div>`:''}
   <div class="field" style="margin-bottom:6px">Add custom team</div>
-  <div class="row" style="align-items:center;gap:8px;margin-bottom:20px">
+  <div class="row" style="align-items:center;gap:8px;margin-bottom:16px">
     <input id="m_custom_team_inp" class="grow" style="height:38px;box-sizing:border-box;padding:0 16px;border-radius:999px;border:1px solid var(--line);background:var(--surface);color:var(--text);font-size:13px;outline:none" placeholder="e.g. Victoria Island United, Bariga Warriors" onkeydown="if(event.key==='Enter'){event.preventDefault();addCustomManageCompTeam()}">
     <button type="button" class="btn sm ghost" style="height:38px;box-sizing:border-box;border-radius:999px;padding:0 16px;white-space:nowrap;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;margin:0" onclick="addCustomManageCompTeam()">${ic('plus')}Add Team</button>
   </div>
-  <button class="btn" onclick="saveManagedCompTeams()">Save Teams Changes</button>`;
+  ${renderGroupAssignmentBox('m')}
+  <button class="btn" style="width:100%" onclick="saveManagedCompTeams()">Save Teams &amp; Groups</button>`;
 };
 
 function payNow(){
@@ -5396,7 +5736,7 @@ const slotsLeft={0:'4 slots free',1:'2 slots free',2:'6 slots free'};
 venueCard=v=>{const vImg=v.customPhoto||v.im;const sLeft=slotsLeft[v.id]||'Available slots';return `<div class="card vcard" onclick="go('venue',${v.id})"><div ${pic(vImg,128)}><span class="pill-w">${v.km} km</span>${v.verified?`<span class="tag vtag">${ic('shield')}Verified</span>`:''}</div><div class="vbody"><div class="row sp"><div class="b t1">${v.name}</div><div class="rate">${ic('star')}${v.rating}</div></div><div class="sub">${v.area} · ${v.fmts.join(' · ')}</div><div class="row sp" style="margin-top:8px"><span class="tag ${v.id==1?'warn':'ok'}">${sLeft}</span><span class="price">${N(v.from)}<small>/hr</small></span></div></div></div>`};
 gameCard=g=>{const vObj=venues[g.v]||venues[0],vName=g.venueName||vObj.name,filled=Math.max(g.need-g.left,1),isFree=!g.price||+g.price===0,isDone=isGameCompleted(g);return `<div class="card gcard" onclick="go('game','${g.id}')"><div ${pic('game1',110)}><span class="pill-w l">${g.fmt}</span><span class="pill-w" style="${isDone?'background:rgba(15,23,42,.85);color:#fff':''}">${isDone?'Completed':g.left+' left'}</span></div><div class="vbody"><div class="b t1">${g.title}</div><div class="sub">${vName} · ${g.pitch}</div><div class="sub">${g.when}</div><div class="bar" style="margin:10px 0 8px"><i style="width:${Math.min(100,filled/g.need*100)}%"></i></div><div class="row sp">${faces(Math.min(filled,3),Math.max(filled-3,0))}${isDone?`<span class="tag">Ended</span>`:isFree?`<span class="price" style="color:var(--ok)">Free</span>`:`<span class="price">${N(g.price)}<small>/player</small></span>`}</div></div></div>`};
 eventCard=e=>{const sid=String(e.id),gCount=e.going||28,info=getAttendItem('event',e.id);return `<div class="card vcard" onclick="go('event','${sid}')"><div ${pic(e.im||'event1',120)}><span class="pill-w l">${e.cat}</span><button class="pill-w sv" onclick="event.stopPropagation();if(!requireAuth('save events to your profile'))return;S.saved['${sid}']=!S.saved['${sid}'];render()" style="color:${S.saved[sid]?'#D94343':'#17211B'}">${ic('heart')}</button></div><div class="vbody"><div class="b t1">${e.title}</div><div class="sub">${e.venue}</div><div class="sub">${e.when}</div><div class="row sp" style="margin-top:8px">${trust(e.trust)}<span class="price">${e.fee}</span></div><div class="will-foot"><div class="row" style="gap:6px">${faces(3,Math.max(0,gCount-3))}<span class="small muted"><b>${gCount}</b> ${info.isPaid?'attending':'going'}</span></div>${willBeThereBtn('event',sid)}</div></div></div>`};
-matchRow=f=>{const gCount=f.going||34,fid=String(f.id!==undefined?f.id:0),info=getAttendItem('fixture',fid),effSt=getEffectiveMatchStatus(f),kickTime=f.t.split('·').pop().trim().split(/[–-]/)[0].trim();return `<div class="card mrow" onclick="go('match','${fid}')"><div class="row sp small muted"><span>${f.t}</span><div class="row" style="gap:6px"><span class="tag ${info.isPaid?'gold':'ok'}">${info.feeLabel}</span>${effSt==='Live'?'<span class="tag live">LIVE</span>':`<span class="tag">${effSt}</span>`}</div></div><div class="mrow-main"><div class="side">${crest(f.h,40)}<b>${f.h}</b></div><div class="mid">${f.sc?`<span class="scorepill">${f.sc}</span>`:`<span class="timepill">${kickTime}</span>`}</div><div class="side">${crest(f.a,40)}<b>${f.a}</b></div></div><div class="small muted" style="text-align:center">${ic('pin')} ${f.v}</div><div class="will-foot"><div class="row" style="gap:8px">${faces(3,Math.max(0,gCount-3))}<span class="small muted"><b>${gCount}</b> ${info.isPaid?'attending':'going'}</span></div>${willBeThereBtn('fixture',fid)}</div></div>`};
+matchRow=f=>{const gCount=f.going||34,fid=String(f.id!==undefined?f.id:0),info=getAttendItem('fixture',fid),effSt=getEffectiveMatchStatus(f),kickTime=f.t.split('·').pop().trim().split(/[–-]/)[0].trim();const compObj=getCompByName(f.comp);const grpH=compObj?getCompTeamGroup(compObj,f.h):'';const grpA=compObj?getCompTeamGroup(compObj,f.a):'';const stageTag=(f.stage&&isKnockoutStage(f.stage))?f.stage:(grpH&&grpH===grpA?grpH:'');return `<div class="card mrow" onclick="go('match','${fid}')"><div class="row sp small muted"><span>${f.t}${stageTag?` · <b style="color:var(--brand)">${stageTag}</b>`:''}</span><div class="row" style="gap:6px"><span class="tag ${info.isPaid?'gold':'ok'}">${info.feeLabel}</span>${effSt==='Live'?'<span class="tag live">LIVE</span>':`<span class="tag">${effSt}</span>`}</div></div><div class="mrow-main"><div class="side">${crest(f.h,40)}<b>${f.h}</b></div><div class="mid">${f.sc?`<span class="scorepill">${f.sc}</span>`:`<span class="timepill">${kickTime}</span>`}</div><div class="side">${crest(f.a,40)}<b>${f.a}</b></div></div><div class="small muted" style="text-align:center">${ic('pin')} ${f.v}</div><div class="will-foot"><div class="row" style="gap:8px">${faces(3,Math.max(0,gCount-3))}<span class="small muted"><b>${gCount}</b> ${info.isPaid?'attending':'going'}</span></div>${willBeThereBtn('fixture',fid)}</div></div>`};
 
 SC.home=()=>`<div class="row sp"><div class="row" onclick="tab('profile')" style="cursor:pointer"><div class="av ring">${ini(S.user.name||'Guest')}</div><div><div class="b" style="font-size:17px">${S.user.name||'Guest'}</div><button class="locl" onclick="event.stopPropagation();S.onb=1;go('onb')">${ic('pin')}${(S.user.loc||'Lekki').split(' and ')[0]}, Lagos${ic('chev')}</button></div></div><button class="round dotted" onclick="go('notifs')">${ic('bell')}</button></div>
 <div class="search full" onclick="tab('explore')" style="margin:20px 0 0">${ic('search')}<span>Search pitches, games or events</span></div>
@@ -5646,6 +5986,6 @@ try{
 setTheme('light');
 render();
 </script>
-<script src="fc-data.js?v=28"></script>
+<script src="fc-data.js?v=29"></script>
 </body>
 </html>
