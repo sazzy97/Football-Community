@@ -719,7 +719,7 @@ const DraftManager={
     {key:'comp',label:'Competition / Tournament',icon:'trophy',route:'startCreateComp()'},
     {key:'team',label:'Team Profile',icon:'users',route:'startCreateTeam()'},
     {key:'game',label:'Open Football Game',icon:'ball',route:'startCreateGame()'},
-    {key:'fixture',label:'Match Fixtures',icon:'trophy',route:'startCreateFixture()'},
+    {key:'fixture',label:'Match Fixtures',icon:'trophy',route:'resumeFixtureDraft()'},
     {key:'event',label:'Football Event',icon:'cal',route:'startCreateEvent()'},
     {key:'venue',label:'Pitch / Venue Facility',icon:'pin',route:'startCreateVenue()'}
   ],
@@ -2125,10 +2125,9 @@ SC.explore=()=>{const k=S.sub.explore;let body='';S.q=S.q||{};
     const vName=g.venueName||((venues[g.v]||venues[0]).name);
     return (gf==='All'||g.fmt===gf)&&(!q||String(g.title||'').toLowerCase().includes(q)||String(vName||'').toLowerCase().includes(q)||String(g.pitch||'').toLowerCase().includes(q)||String(g.org||'').toLowerCase().includes(q)||String(g.fmt||'').toLowerCase().includes(q));
   });
-  body=`<div class="row"><div class="grow search">${ic('search')}<input id="q_game" value="${S.q.game||''}" oninput="setSearch('game',this.value,'q_game')" placeholder="Search open games, venue or host"></div>${q?`<button class="btn sm ghost" onclick="setSearch('game','','q_game')">Clear</button>`:`<button class="round" onclick="S.sheet='filter';render()">${ic('filter')}</button>`}</div>
+  body=`<div style="position:sticky;top:0;z-index:6;background:var(--bg);padding:2px 0 12px"><button class="btn" style="width:100%" onclick="startCreateGame()">${ic('plus')}Create Game</button></div><div class="row"><div class="grow search">${ic('search')}<input id="q_game" value="${S.q.game||''}" oninput="setSearch('game',this.value,'q_game')" placeholder="Search open games, venue or host"></div>${q?`<button class="btn sm ghost" onclick="setSearch('game','','q_game')">Clear</button>`:`<button class="round" onclick="S.sheet='filter';render()">${ic('filter')}</button>`}</div>
   <div class="hscroll" style="margin-top:10px">${gtabs.map(f=>`<button class="chip ${gf===f?'on':''}" onclick="S.fil.gfmt='${f}';render()">${f}</button>`).join('')}</div>
-  ${glist.length?`<div class="list">${glist.map(gameCard).join('')}</div>`:`<div class="card" style="text-align:center;padding:22px"><div class="b">No open games match your search</div><div class="sub small" style="margin-top:4px">Try another search or create a new open game below.</div></div>`}
-  <button class="btn" style="margin-top:14px" onclick="startCreateGame()">${ic('plus')}Create Game</button>`}
+  ${glist.length?`<div class="list">${glist.map(gameCard).join('')}</div>`:`<div class="card" style="text-align:center;padding:22px"><div class="b">No open games match your search</div><div class="sub small" style="margin-top:4px">Try another search or create a new open game below.</div></div>`}`}
  if(k==='Matches & Events'){
   const etabs=['All','Professional matches','Grassroots','Local tournaments','Academy','School','University','Friendly','Festival','Charity','Training','Trials'];
   const ec=S.fil.ecat||'All';
@@ -4002,10 +4001,9 @@ SC.community=()=>{
   const tf=S.fil.tfilt||'All';
   const q=(S.q.team||'').trim().toLowerCase();
   const tlist=teams.filter(t=>(tf==='All'||t.fmt===tf||t.loc.toLowerCase().includes(tf.toLowerCase()))&&(!q||t.name.toLowerCase().includes(q)||t.loc.toLowerCase().includes(q)||t.fmt.toLowerCase().includes(q)||(t.desc||'').toLowerCase().includes(q)));
-  body=`<div class="row"><div class="grow search">${ic('search')}<input id="q_team" value="${S.q.team||''}" oninput="setSearch('team',this.value,'q_team')" placeholder="Search teams by name, area or format"></div>${q?`<button class="btn sm ghost" onclick="setSearch('team','','q_team')">Clear</button>`:''}</div>
+  body=`<div style="position:sticky;top:0;z-index:6;background:var(--bg);padding:2px 0 12px"><button class="btn" style="width:100%" onclick="startCreateTeam()">${ic('plus')}Create Team</button></div><div class="row"><div class="grow search">${ic('search')}<input id="q_team" value="${S.q.team||''}" oninput="setSearch('team',this.value,'q_team')" placeholder="Search teams by name, area or format"></div>${q?`<button class="btn sm ghost" onclick="setSearch('team','','q_team')">Clear</button>`:''}</div>
   <div class="hscroll" style="margin-top:10px">${ttabs.map(f=>`<button class="chip ${tf===f?'on':''}" onclick="S.fil.tfilt='${f}';render()">${f}</button>`).join('')}</div>
-  ${tlist.length?`<div class="list" style="margin-top:10px">${tlist.map(teamCard).join('')}</div>`:`<div class="card" style="text-align:center;padding:22px;margin-top:10px"><div class="b">No teams match "${S.q.team}"</div><div class="sub small" style="margin-top:4px">Try another search or create a new team below.</div></div>`}
-  <button class="btn" style="margin-top:14px" onclick="startCreateTeam()">${ic('plus')}Create Team</button>`;
+  ${tlist.length?`<div class="list" style="margin-top:10px">${tlist.map(teamCard).join('')}</div>`:`<div class="card" style="text-align:center;padding:22px;margin-top:10px"><div class="b">No teams match "${S.q.team}"</div><div class="sub small" style="margin-top:4px">Try another search or create a new team below.</div></div>`}`;
  }
  if(k==='Discover Players'){
   const ptabs=['All','Midfielder','Forward','Defender','Goalkeeper','5-a-side','7-a-side','11-a-side','Lekki','Yaba','Ikeja','Iyana Ipaja'];
@@ -4958,21 +4956,29 @@ SC.notifs=()=>{
 
 /* ===== Real Fixture & Event Creation (Organiser Flows — Single & Multi-Fixture Batch Publishing) ===== */
 const makeFixtureDraftRow=(defVenue,defDate,defTime,defStage)=>({
- h:'',a:'',v:defVenue||"Teslim Balogun Stadium, Surulere",date:defDate||'Sat 28 Nov',time:defTime||'16:00–17:30',status:'Upcoming',score:'',stage:defStage||'Group Stage'
+ h:'',a:'',v:defVenue||'',date:defDate||getTodayLabel(),time:defTime||'16:00–17:30',status:'Upcoming',score:'',stage:defStage||''
 });
+const resumeFixtureDraft=()=>{
+ if(!requireAuth('publish match fixtures'))return;
+ const d=DraftManager.get('fixture');
+ S.editingFixtureId=null;
+ if(d&&d.data)S.form=d.data;else{startCreateFixture(null,true);return}
+ go('createFixture');
+};
 const startCreateFixture=(compName,resetDraft)=>{
  if(!requireAuth('publish match fixtures'))return;
  S.editingFixtureId=null;
  const draft=DraftManager.has('fixture')?DraftManager.get('fixture').data:null;
- if(!resetDraft&&draft&&(!compName||draft.fcomp===compName)){
+ const draftComp=draft?(draft.fcomp||''):'';
+ if(!resetDraft&&draft&&(compName?draftComp===compName:!draftComp)){
    S.form=draft;
  }else{
-   const initComp=compName||(comps[0]?comps[0].name:'Friendly Match');
+   const initComp=compName||'';
    S.form={
      fcomp:initComp,
      ffree:true,
      fprice:1500,
-     frows:[makeFixtureDraftRow(getCompDefaultVenue(initComp)||undefined)]
+     frows:[makeFixtureDraftRow(getCompDefaultVenue(initComp)||undefined,undefined,undefined,initComp?undefined:'')]
    };
  }
  go('createFixture');
@@ -5000,7 +5006,17 @@ const fixtureStageField=(idx,o,compName)=>{
 };
 const setFixtureComp=val=>{
  S.form=S.form||{};
+ const prev=S.form.fcomp||'';
  S.form.fcomp=val;
+ if(!val&&prev&&Array.isArray(S.form.frows)){
+   S.form.frows.forEach(r=>{
+     if(!r.vTouched)r.v='';
+     const en=getCompEnrolledTeams(prev);
+     if(en.includes(r.h)){r.h='';r.hOther=false}
+     if(en.includes(r.a)){r.a='';r.aOther=false}
+     r.stage='';
+   });
+ }
  const dv=getCompDefaultVenue(val);
  if(dv){
    if(Array.isArray(S.form.frows))S.form.frows.forEach(r=>{if(!r.vTouched)r.v=dv});
@@ -5029,9 +5045,8 @@ const setFixtureTeamText=(idx,side,val)=>{
 };
 const fixtureCompField=f=>{
  const names=comps.map(c=>c.name).filter(Boolean);
- if(!names.includes('Friendly Match'))names.push('Friendly Match');
  if(f.fcomp&&!names.includes(f.fcomp))names.unshift(f.fcomp);
- return `<div class="field">Competition / Tournament<select onchange="setFixtureComp(this.value)">${names.map(n=>`<option value="${escAttr(n)}" ${n===f.fcomp?'selected':''}>${escAttr(n)}</option>`).join('')}</select></div>`;
+ return `<div class="field">Competition / Tournament (optional)<select onchange="setFixtureComp(this.value)"><option value="" ${!f.fcomp?'selected':''}>Not part of a competition (standalone match)</option>${names.map(n=>`<option value="${escAttr(n)}" ${n===f.fcomp?'selected':''}>${escAttr(n)}</option>`).join('')}</select></div>`;
 };
 const fixtureTeamField=(label,side,idx,o,compName,placeholder)=>{
  const k=idx>=0?side:(side==='h'?'fh':'fa');
@@ -5070,16 +5085,16 @@ const openEditFixture=id=>{
  S.editingFixtureId=f.id;
  const parts=(f.t||'Sat 28 Nov · 16:00').split('·');
  const pVal=+f.price||parseFee(f.fee);
- S.form={fh:f.h,fa:f.a,fcomp:f.comp||(comps[0]?comps[0].name:'Friendly Match'),fvenue:f.v,fdate:(parts[0]||'Sat 28 Nov').trim(),ftime:(parts[1]||'16:00–17:30').trim(),ffree:pVal===0,fprice:pVal||1500,fstatus:f.s||'Upcoming',fscore:f.sc||'',fstage:f.stage||'Group Stage'};
+ S.form={fh:f.h,fa:f.a,fcomp:(f.comp&&f.comp!=='Friendly Match')?f.comp:'',fvenue:f.v,fdate:(parts[0]||'Sat 28 Nov').trim(),ftime:(parts[1]||'16:00–17:30').trim(),ffree:pVal===0,fprice:pVal||1500,fstatus:f.s||'Upcoming',fscore:f.sc||'',fstage:f.stage||'Group Stage'};
  go('createFixture');
 };
 SC.createFixture=()=>{
  const f=S.form,isEdit=!!S.editingFixtureId;
- if(!f.fcomp)f.fcomp=comps[0]?comps[0].name:'Friendly Match';
+ if(f.fcomp===undefined||f.fcomp===null)f.fcomp='';
  if(f.ffree===undefined)f.ffree=true;if(f.fprice===undefined)f.fprice=1500;
  if(isEdit){
    if(!f.fh)f.fh='';if(!f.fa)f.fa='';
-   if(!f.fvenue)f.fvenue="Teslim Balogun Stadium, Surulere";if(!f.fdate)f.fdate='Sat 28 Nov';if(!f.ftime)f.ftime='16:00–17:30';
+   if(!f.fvenue)f.fvenue='Venue to be confirmed';if(!f.fdate)f.fdate='Sat 28 Nov';if(!f.ftime)f.ftime='16:00–17:30';
    if(!f.fstatus)f.fstatus='Upcoming';
    return `${hdr('Edit match fixture')}
    ${fixtureCompField(f)}
@@ -5158,7 +5173,7 @@ function publishFixture(){
      return;
    }
  }
- const rows=(Array.isArray(f.frows)&&f.frows.length)?f.frows:[{h:f.fh||'',a:f.fa||'',v:f.fvenue||"Teslim Balogun Stadium, Surulere",date:f.fdate||getTodayLabel(),time:f.ftime||'16:00–17:30',status:f.fstatus||'Upcoming',score:f.fscore||''}];
+ const rows=(Array.isArray(f.frows)&&f.frows.length)?f.frows:[{h:f.fh||'',a:f.fa||'',v:f.fvenue||'Venue to be confirmed',date:f.fdate||getTodayLabel(),time:f.ftime||'16:00–17:30',status:f.fstatus||'Upcoming',score:f.fscore||''}];
  for(let i=0;i<rows.length;i++){
    if(!(rows[i].h||'').trim()||!(rows[i].a||'').trim()){
      toast(`Please enter Home and Away team names for Fixture #${i+1}`);
@@ -5179,7 +5194,7 @@ function publishFixture(){
    const item={
      id:fid,h:r.h.trim(),a:r.a.trim(),
      t:kStr,s:st,sc:st==='Upcoming'?'':(r.score||'0 : 0'),stage:r.stage||'',
-     v:(r.v||"Teslim Balogun Stadium, Surulere").trim(),comp:compName,
+     v:(r.v||'Venue to be confirmed').trim(),comp:compName,
      fee:feeLabel,price:priceVal,going:1,attended:0,tixSold:0,timeline:[],
      org:S.user.name||'Organiser',creator_id:creatorId,creator_email:creatorEmail,isMine:true,fromCloud:true
    };
@@ -6155,9 +6170,9 @@ function render(){
       <div class="time-grid">${ends.map(t=>`<button type="button" class="time-pill ${pk.end===t?'on':''}" onclick="S.picker.end='${t}';render()">${t}</button>`).join('')}</div>
       <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line);text-align:left">
         <div style="font-size:12px;font-weight:700;color:var(--brand);margin-bottom:8px">⏱️ Custom Time (Any exact start &amp; end time)</div>
-        <div class="row" style="gap:10px">
-          <div class="field grow" style="margin:0"><span class="small muted">Custom Start</span><input type="time" value="${pk.start}" style="padding:10px;font-weight:700" oninput="S.picker.start=this.value;const el=document.getElementById('pk_time_lbl');if(el)el.textContent=S.picker.start+' – '+S.picker.end"></div>
-          <div class="field grow" style="margin:0"><span class="small muted">Custom End</span><input type="time" value="${pk.end}" style="padding:10px;font-weight:700" oninput="S.picker.end=this.value;const el=document.getElementById('pk_time_lbl');if(el)el.textContent=S.picker.start+' – '+S.picker.end"></div>
+        <div style="display:flex;flex-direction:column;gap:14px">
+          <div class="field" style="margin:0;gap:8px;width:100%"><span class="small muted">Custom Start</span><input type="time" value="${pk.start}" style="padding:12px;font-weight:700;width:100%;box-sizing:border-box" oninput="S.picker.start=this.value;const el=document.getElementById('pk_time_lbl');if(el)el.textContent=S.picker.start+' – '+S.picker.end"></div>
+          <div class="field" style="margin:0;gap:8px;width:100%"><span class="small muted">Custom End</span><input type="time" value="${pk.end}" style="padding:12px;font-weight:700;width:100%;box-sizing:border-box" oninput="S.picker.end=this.value;const el=document.getElementById('pk_time_lbl');if(el)el.textContent=S.picker.start+' – '+S.picker.end"></div>
         </div>
       </div>
       <div class="col" style="margin-top:14px"><button type="button" class="btn" onclick="applyPicker()">Confirm Time</button><button type="button" class="btn ghost" onclick="S.picker=null;render()">Cancel</button></div>`;
@@ -6445,6 +6460,6 @@ try{
 setTheme('light');
 render();
 </script>
-<script src="fc-data.js?v=32"></script>
+<script src="fc-data.js?v=33"></script>
 </body>
 </html>
