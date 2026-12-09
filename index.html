@@ -1554,6 +1554,10 @@ const isGameCreator=g=>{
 };
 const isFixtureCreator=f=>{
   if(!f)return false;
+  if(f.comp&&typeof getCompByName==='function'){
+    const compObj=getCompByName(f.comp);
+    if(compObj&&isCompCreator(compObj))return true;
+  }
   const uid=currentUserId(),em=currentUserEmail();
   if(f.creator_id&&uid&&String(f.creator_id)===String(uid))return true;
   if(f.creator_email&&em&&String(f.creator_email).toLowerCase()===em)return true;
@@ -2848,7 +2852,6 @@ SC.comp=id=>{
           ${isCreator?`<button class="btn sm" onclick="startCreateFixture('${c.name.replace(/'/g,"\\'")}')">${ic('plus')}Add First Fixture</button>`:''}
         </div>
       `}
-      ${!isCreator&&ctx.isMatchOrg?`<button class="btn ghost" style="margin-top:14px" onclick="startCreateFixture('${c.name.replace(/'/g,"\\'")}')">${ic('plus')}Publish a Fixture for ${c.name}</button>`:''}
     `,
     Results: `
       ${cResults.length?`<div class="list">${cResults.map(matchRow).join('')}</div>`:`
@@ -3207,15 +3210,18 @@ const saveMatchLineups=()=>{
   if(!lf)return;
   const f=findFixture(lf.matchId);
   if(!f)return;
+  const perms=getMatchLineupPermissions(f);
+  if(!perms.canEditAny){toast('Only the match organiser or the team captain/coach can edit lineups');return}
+  const prev=getMatchLineups(f);
   f.lineups={
-    homeFormation:lf.homeFormation||'4-3-3',
-    awayFormation:lf.awayFormation||'4-3-3',
-    homeXI:lf.homeXI||[],
-    homeSubs:lf.homeSubs||[],
-    awayXI:lf.awayXI||[],
-    awaySubs:lf.awaySubs||[],
-    homeSheetImg:lf.homeSheetImg||'',
-    awaySheetImg:lf.awaySheetImg||'',
+    homeFormation:perms.canEditHome?(lf.homeFormation||'4-3-3'):prev.homeFormation,
+    awayFormation:perms.canEditAway?(lf.awayFormation||'4-3-3'):prev.awayFormation,
+    homeXI:perms.canEditHome?(lf.homeXI||[]):prev.homeXI,
+    homeSubs:perms.canEditHome?(lf.homeSubs||[]):prev.homeSubs,
+    awayXI:perms.canEditAway?(lf.awayXI||[]):prev.awayXI,
+    awaySubs:perms.canEditAway?(lf.awaySubs||[]):prev.awaySubs,
+    homeSheetImg:perms.canEditHome?(lf.homeSheetImg||''):prev.homeSheetImg,
+    awaySheetImg:perms.canEditAway?(lf.awaySheetImg||''):prev.awaySheetImg,
     updatedAt:new Date().toISOString()
   };
   try{
@@ -5427,6 +5433,13 @@ const resumeFixtureDraft=()=>{
 };
 const startCreateFixture=(compName,resetDraft)=>{
  if(!requireAuth('publish match fixtures'))return;
+ if(compName){
+   const compObj=getCompByName(compName);
+   if(compObj&&!isCompCreator(compObj)){
+     toast('Only the competition organiser can add fixtures to '+compObj.name);
+     return;
+   }
+ }
  S.editingFixtureId=null;
  const locked=Boolean(compName);
  const draft=DraftManager.has('fixture')?DraftManager.get('fixture').data:null;
@@ -6996,6 +7009,6 @@ try{
 setTheme('light');
 render();
 </script>
-<script src="fc-data.js?v=37"></script>
+<script src="fc-data.js?v=38"></script>
 </body>
 </html>
