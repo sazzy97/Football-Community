@@ -469,6 +469,7 @@ const FCData = {
       const localMap = JSON.parse(localStorage.getItem('fc_pw_overrides') || '{}');
       localMap[cleanEmail] = pwHash;
       localStorage.setItem('fc_pw_overrides', JSON.stringify(localMap));
+      localStorage.setItem('fc_oauth_pw_set_' + cleanEmail, '1');
     } catch (e) {}
 
     const ts = new Date().toISOString();
@@ -491,6 +492,19 @@ const FCData = {
         properties: payload
       });
     }
+    return { ok: true };
+  },
+
+  async authSignInWithGoogle() {
+    if (!this.isSupabaseConfigured()) {
+      return { ok: false, error: 'Cloud authentication is not configured.' };
+    }
+    try {
+      localStorage.setItem('fc_oauth_pending', 'google');
+    } catch (e) {}
+    const baseUrl = (this.cfg.supabaseUrl || '').replace(/\/+$/, '');
+    const redirectTo = window.location.origin + (window.location.pathname || '/');
+    window.location.href = `${baseUrl}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(redirectTo)}`;
     return { ok: true };
   },
 
@@ -2404,7 +2418,7 @@ const FCData = {
         }
       });
       navigator.serviceWorker
-        .register('./sw.js?v=34', { updateViaCache: 'none' })
+        .register('./sw.js?v=35', { updateViaCache: 'none' })
         .then((reg) => {
           this.swReady = true;
           if (reg && typeof reg.update === 'function') reg.update();
@@ -2521,10 +2535,16 @@ const FCData = {
         return;
       }
 
-      // 0c. Handle signup confirmation / magic link redirect (#access_token=...&type=signup)
+      // 0c. Handle signup confirmation / OAuth Google redirect (#access_token=...)
       const signupToken = hashParams.get('access_token') || '';
       if (signupToken && linkType !== 'recovery') {
         const refreshTok = hashParams.get('refresh_token') || '';
+        const hasProviderToken = hashParams.has('provider_token');
+        let oauthPending = '';
+        try {
+          oauthPending = localStorage.getItem('fc_oauth_pending') || '';
+          localStorage.removeItem('fc_oauth_pending');
+        } catch (e) {}
         if (window.history && window.history.replaceState) {
           window.history.replaceState({}, document.title || 'Football Community', window.location.pathname || '/');
         }
@@ -2537,11 +2557,39 @@ const FCData = {
             .then((u) => {
               if (u && u.id) {
                 this.applyAuthSession({ access_token: signupToken, refresh_token: refreshTok, user: u }, false);
-                if (window.S) {
-                  S.stack = [];
-                  S.tab = 'home';
+                const em = String(u.email || '').toLowerCase();
+                const isGoogleOAuth =
+                  oauthPending === 'google' ||
+                  hasProviderToken ||
+                  (u.app_metadata && u.app_metadata.provider === 'google');
+                let hasPw = false;
+                try {
+                  hasPw =
+                    Boolean(localStorage.getItem('fc_oauth_pw_set_' + em)) ||
+                    (this.db.app_events || []).some(
+                      (ev) => ev.event_name === 'user_password_updated' && String(ev.user_contact || '').toLowerCase() === em
+                    );
+                } catch (e) {}
+                if (isGoogleOAuth && !hasPw && window.S) {
+                  S.oauthPwForm = {
+                    email: em,
+                    name: S.user.name || (u.user_metadata && (u.user_metadata.full_name || u.user_metadata.name)) || '',
+                    newPass: '',
+                    confirmPass: '',
+                    show1: false,
+                    show2: false
+                  };
+                  S.stack = [{ s: 'setOAuthPassword' }];
+                  if (typeof toast === 'function') toast('Gmail synced! Add a password for future sign-ins.');
+                } else {
+                  if (window.S) {
+                    S.stack = [];
+                    S.tab = 'home';
+                  }
+                  if (typeof toast === 'function') {
+                    toast(isGoogleOAuth ? 'Signed in with Google ⚽' : 'Email confirmed! Welcome to Football Community ⚽');
+                  }
                 }
-                if (typeof toast === 'function') toast('Email confirmed! Welcome to Football Community ⚽');
                 if (typeof render === 'function') render();
               }
             })
