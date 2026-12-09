@@ -95,11 +95,6 @@ h2.sec a{font-size:13px;font-weight:600;color:var(--muted);cursor:pointer}
 .badge{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:13px;color:#fff;flex:none}
 .search{display:flex;align-items:center;gap:10px;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:12px 16px;color:var(--muted)}
 .search input{background:none;border:0;outline:0;flex:1}
-.tabs-wrap{position:relative;display:flex;align-items:center;gap:4px;margin:12px 0}
-.tabs-wrap .tabs{flex:1;min-width:0;margin:0}
-.tabs-arrow{display:none;flex:none;width:28px;height:28px;border-radius:999px;background:var(--surface);border:1px solid var(--line);color:var(--text);font-size:16px;line-height:1;font-weight:700;align-items:center;justify-content:center;box-shadow:var(--sh-1);cursor:pointer}
-.tabs-arrow:hover{background:var(--surface2)}
-.tabs-wrap.has-scroll .tabs-arrow{display:inline-flex}
 .tabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:12px 0;scroll-behavior:smooth}
 .tabs::-webkit-scrollbar{display:none}
 .tabs,.hscroll{cursor:grab}
@@ -1930,8 +1925,6 @@ const jump=s=>{S.stack=[];S.tab=s==='createGame'||s==='games'||s==='venues'||s==
 
 /* ===== reusable ui ===== */
 const hdr=(title,right='')=>`<div class="top"><button class="round" onclick="back()">${ic('back')}</button><h1>${title}</h1>${right}</div>`;
-const scrollTabs=(btn,dx)=>{const w=btn&&btn.closest&&btn.closest('.tabs-wrap');const t=w&&w.querySelector('.tabs');if(t)t.scrollBy({left:dx,behavior:'smooth'})};
-const syncTabsArrows=()=>{if(typeof document==='undefined'||!document.querySelectorAll)return;document.querySelectorAll('.tabs-wrap').forEach(w=>{const t=w.querySelector('.tabs');if(!t)return;w.classList.toggle('has-scroll',t.scrollWidth>t.clientWidth+4)})};
 if(typeof document!=='undefined'&&document.addEventListener&&!window._fcHScrollInit){
   window._fcHScrollInit=true;
   document.addEventListener('wheel',e=>{
@@ -1965,9 +1958,8 @@ if(typeof document!=='undefined'&&document.addEventListener&&!window._fcHScrollI
       setTimeout(()=>document.removeEventListener('click',blockClick,{capture:true}),60);
     }
   });
-  if(typeof window!=='undefined'&&window.addEventListener)window.addEventListener('resize',syncTabsArrows);
 }
-const tabsUI=(k,items)=>`<div class="tabs-wrap"><button type="button" class="tabs-arrow" onclick="scrollTabs(this,-140)" aria-label="Scroll tabs left">‹</button><div class="tabs">${items.map(i=>`<button class="${S.sub[k]===i?'on':''}" onclick="sub('${k}','${i}')">${i}</button>`).join('')}</div><button type="button" class="tabs-arrow" onclick="scrollTabs(this,140)" aria-label="Scroll tabs right">›</button></div>`;
+const tabsUI=(k,items)=>`<div class="tabs">${items.map(i=>`<button class="${S.sub[k]===i?'on':''}" onclick="sub('${k}','${i}')">${i}</button>`).join('')}</div>`;
 const trust=t=>t==='Verified event'?`<span class="tag ok">${ic('shield')}Verified event</span>`:t==='Organiser-published'?`<span class="tag gold">Organiser-published</span>`:`<span class="tag warn">Community-submitted</span>`;
 let venueCard=v=>`<div class="card" onclick="go('venue',${v.id})"><div ${pic(v.im,120)}>${v.verified?`<span class="tag ok" style="position:absolute;top:10px;left:10px">${ic('shield')}Verified</span>`:''}${v.name}</div>
  <div class="row sp" style="margin-top:10px"><div><div class="b">${v.name}</div><div class="sub">${ic('pin')} ${v.area} · ${v.km} km</div></div><div class="b">${ic('star')} ${v.rating}</div></div>
@@ -2922,42 +2914,38 @@ SC.comp=id=>{
         const legacyDocMatch=(!c.rulesDoc&&c.desc)?String(c.desc).match(/Official rules document attached \(([^)]+)\)\.?/i):null;
         const legacyDocName=legacyDocMatch?legacyDocMatch[1]:'';
         const cleanDesc=legacyDocMatch?String(c.desc).replace(legacyDocMatch[0],'').trim():(c.desc||'');
-        const docObj=c.rulesDoc||(legacyDocName?{name:legacyDocName,size:'PDF Document',legacyMissing:true}:null);
-        if(!cleanDesc&&!docObj)return '';
+        const cachedDoc=(window.FCData&&FCData.docCache&&FCData.docCache[String(c.id)])||null;
+        const docObj=(c.rulesDoc&&c.rulesDoc.data)?c.rulesDoc:(cachedDoc&&cachedDoc.data?cachedDoc:(c.rulesDoc||(legacyDocName?{name:legacyDocName,size:'PDF Document',legacyMissing:true}:null)));
+        const needsCloudSync=Boolean(docObj&&!docObj.data&&!docObj.hasCloudDoc);
+        if(!cleanDesc&&!docObj&&!isCreator)return '';
         return `
         <div class="card" style="margin-top:12px">
           <h2 class="sec" style="margin-top:0">Tournament Rules &amp; Details</h2>
-          ${cleanDesc ? `<p class="sub" style="margin:0 0 ${docObj?'12px':'0'};line-height:1.5;white-space:pre-line">${cleanDesc}</p>` : ''}
-          ${docObj ? (docObj.legacyMissing ? `
-            <div style="padding:12px;background:var(--subtle);border-radius:12px;border:1px dashed var(--accent)">
-              <div class="row" style="align-items:center;gap:10px;min-width:0;cursor:pointer" onclick="openRulesDoc('${c.id}','preview')">
-                <span style="font-size:26px">📄</span>
-                <div class="grow" style="min-width:0">
-                  <div class="b" style="font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${docObj.name}</div>
-                  <div class="muted small">${isCreator?'Re-attach this file once below to sync cloud preview &amp; download':'Tap to check document availability'}</div>
-                </div>
-              </div>
-              <div class="col" style="gap:8px;margin-top:10px">
-                ${isCreator
-                  ? `<label class="btn sm" style="width:100%;text-align:center;cursor:pointer;box-sizing:border-box">📤 Sync Rules PDF for All Players<input type="file" accept=".pdf,.doc,.docx,.txt,image/*" style="display:none" onchange="syncLegacyRulesDoc('${c.id}',this)"></label>`
-                  : `<button type="button" class="btn sm ghost" style="width:100%" onclick="openRulesDoc('${c.id}','preview')">📄 View Document</button>`}
-              </div>
-            </div>
-          ` : `
-            <div style="padding:12px;background:var(--subtle);border-radius:12px;border:1px solid var(--line)">
+          ${cleanDesc ? `<p class="sub" style="margin:0 0 ${docObj||isCreator?'12px':'0'};line-height:1.5;white-space:pre-line">${cleanDesc}</p>` : ''}
+          ${docObj ? `
+            <div style="padding:12px;background:var(--subtle);border-radius:12px;border:1px ${needsCloudSync?'dashed var(--accent)':'solid var(--line)'}">
               <div class="row" style="align-items:center;gap:10px;min-width:0;cursor:pointer" onclick="openRulesDoc('${c.id}','preview')">
                 <span style="font-size:26px">📄</span>
                 <div class="grow" style="min-width:0">
                   <div class="b" style="font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${docObj.name||'Tournament_Rules.pdf'}</div>
-                  <div class="muted small">${docObj.size?docObj.size+' · ':'Attached Document · '}Tap to read or download</div>
+                  <div class="muted small">${needsCloudSync&&isCreator?'Re-attach this file below to sync cloud preview &amp; download':(docObj.size?docObj.size+' · ':'Attached Document · ')+'Tap to read or download'}</div>
                 </div>
               </div>
               <div class="col" style="gap:8px;margin-top:10px">
-                <button type="button" class="btn sm" style="width:100%" onclick="openRulesDoc('${c.id}','preview')">📖 Preview / Read Document</button>
-                <button type="button" class="btn sm ghost" style="width:100%" onclick="openRulesDoc('${c.id}','download')">${ic('download')} Download Document</button>
+                ${isCreator&&needsCloudSync?`<label class="btn sm" style="width:100%;text-align:center;cursor:pointer;box-sizing:border-box">📤 Sync Rules PDF for All Players<input type="file" accept=".pdf,.doc,.docx,.txt,image/*" style="display:none" onchange="syncLegacyRulesDoc('${c.id}',this)"></label>`:''}
+                ${!docObj.legacyMissing?`
+                  <button type="button" class="btn sm ${isCreator&&needsCloudSync?'ghost':''}" style="width:100%" onclick="openRulesDoc('${c.id}','preview')">📖 Preview / Read Document</button>
+                  <button type="button" class="btn sm ghost" style="width:100%" onclick="openRulesDoc('${c.id}','download')">${ic('download')} Download Document</button>
+                `:(!isCreator?`<button type="button" class="btn sm ghost" style="width:100%" onclick="openRulesDoc('${c.id}','preview')">📄 View Document</button>`:'')}
+                ${isCreator&&!needsCloudSync?`<label class="btn sm ghost" style="width:100%;text-align:center;cursor:pointer;box-sizing:border-box">🔄 Replace Rules PDF<input type="file" accept=".pdf,.doc,.docx,.txt,image/*" style="display:none" onchange="syncLegacyRulesDoc('${c.id}',this)"></label>`:''}
               </div>
             </div>
-          `) : ''}
+          ` : (isCreator?`
+            <div style="padding:12px;background:var(--subtle);border-radius:12px;border:1px dashed var(--line)">
+              <div class="sub small" style="margin-bottom:8px">No official rules PDF uploaded yet. Attach one so teams and players can read or download it.</div>
+              <label class="btn sm" style="width:100%;text-align:center;cursor:pointer;box-sizing:border-box">📤 Upload Rules PDF<input type="file" accept=".pdf,.doc,.docx,.txt,image/*" style="display:none" onchange="syncLegacyRulesDoc('${c.id}',this)"></label>
+            </div>
+          `:'')}
         </div>`;
       })()}
       <div class="col" style="margin-top:16px">
@@ -5327,7 +5315,7 @@ SC.profile=()=>{const it=(i,t,fn)=>`<div class="card row" style="padding:12px 14
  </div>
  ${activeMgmtRows.length?`<h2 class="sec">Your active management views</h2><div class="list">${activeMgmtRows.join('')}</div>`:''}
  <h2 class="sec">Create, organise or list</h2><div class="list">${it('draft','My Saved Drafts' + (DraftManager.count()?` (${DraftManager.count()} active)`:''),"go('drafts')")}${it('plus','Create an Open Game',"startCreateGame()")}${it('trophy','Create a Competition / League',"startCreateComp()")}${it('trophy','Publish Match Fixture(s)',"startCreateFixture()")}${it('cal','Publish a Football Event',"startCreateEvent()")}${it('users','Create a Team',"startCreateTeam()")}${it('pin','List a Pitch / Turf Facility (Pitch Owners)',"startCreateVenue()")}</div>
- <h2 class="sec">Settings</h2><div class="list">${adminOk?it('list','Admin: Owner Data & Cloud Setup (Supabase + PostHog)',"go('admin')"):''}${signedIn?it('lock','Set / Update Login Password',"openSetOAuthPassword()"):''}${it('star','Watch 30s Animated Video Promo',"window.open('promo.html','_blank')")}${it('bell','Notifications',"go('notifs')")}${it('lock','Privacy settings',"go('privacy')")}${it('heart','Saved events',"S.sub.explore='Matches & Events';tab('explore')")}${it('share','Share Football Community',"openShare('app',0)")}${it('logout',signedIn?'Sign out':'Sign in / Switch account',signedIn?'confirmSignOut()':"S.authErr=null;go('signin')")}</div>
+ <h2 class="sec">Settings</h2><div class="list">${adminOk?it('list','Admin: Owner Data & Cloud Setup (Supabase + PostHog)',"go('admin')"):''}${(()=>{if(!signedIn)return '';const em=String((S.authUser&&S.authUser.email)||S.user.email||'').trim().toLowerCase();let isG=Boolean(S.authUser&&((S.authUser.app_metadata&&S.authUser.app_metadata.provider==='google')||(Array.isArray(S.authUser.identities)&&S.authUser.identities.some(x=>x&&x.provider==='google'))));try{if(em&&localStorage.getItem('fc_oauth_user_'+em)==='google')isG=true}catch(e){}return isG?it('lock','Add / Update Login Password',"openSetOAuthPassword()"):''})()}${it('star','Watch 30s Animated Video Promo',"window.open('promo.html','_blank')")}${it('bell','Notifications',"go('notifs')")}${it('lock','Privacy settings',"go('privacy')")}${it('heart','Saved events',"S.sub.explore='Matches & Events';tab('explore')")}${it('share','Share Football Community',"openShare('app',0)")}${it('logout',signedIn?'Sign out':'Sign in / Switch account',signedIn?'confirmSignOut()':"S.authErr=null;go('signin')")}</div>
  <div class="row sp" style="margin-top:16px"><b>Dark mode</b><div class="tog ${S.theme==='dark'?'on':''}" onclick="setTheme(S.theme==='dark'?'light':'dark')"><i></i></div></div>`};
 
 SC.privacy=()=>`${hdr('Privacy')}<div class="list">${[['Public profile','Others can view your football profile',true],['Discoverable by players','Appear in player discovery',true],['Show public activity','Games and teams on your profile',false]].map((r,i)=>`<div class="opt" onclick="flipTog('pv${i}',${r[2]},event)"><div class="grow"><b>${r[0]}</b><div class="sub">${r[1]}</div></div>${tog(r[2],'pv'+i)}</div>`).join('')}</div><div class="note" style="margin-top:12px">Sensitive personal information is not shown publicly by default. You can also block or report users.</div>`;
@@ -6568,7 +6556,6 @@ function render(){
   const full=cur&&['book','review','confirm','venue','onb'].includes(cur.s);
   const sc=$('screen');const top0=sc.scrollTop;
   sc.className='screen'+(cur?' noNav':'');sc.innerHTML=h+(S.sheet?`<div class="sheet" onclick="S.sheet=null;render()"><div onclick="event.stopPropagation()"><h2 class="sec" style="margin-top:0">Filters</h2>${['Distance or area','Football format','Price','Date and time','Facilities'].map(f=>`<div class="kv"><span>${f}</span>${ic('chev')}</div>`).join('')}<button class="btn" style="margin-top:16px" onclick="S.sheet=null;render()">Apply</button></div></div>`:'');
-  syncTabsArrows();
   $('nav').style.display=cur?'none':'flex';
   $('nav').innerHTML=NAV.map(n=>`<button class="${S.tab===n[0]?'on':''}" onclick="tab('${n[0]}')">${ic(n[2])}<span>${n[1]}</span></button>`).join('');
   const old=document.querySelector('.toast');if(old)old.remove();
@@ -6960,6 +6947,6 @@ try{
 setTheme('light');
 render();
 </script>
-<script src="fc-data.js?v=35"></script>
+<script src="fc-data.js?v=36"></script>
 </body>
 </html>

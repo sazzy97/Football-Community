@@ -2418,7 +2418,7 @@ const FCData = {
         }
       });
       navigator.serviceWorker
-        .register('./sw.js?v=35', { updateViaCache: 'none' })
+        .register('./sw.js?v=36', { updateViaCache: 'none' })
         .then((reg) => {
           this.swReady = true;
           if (reg && typeof reg.update === 'function') reg.update();
@@ -2570,6 +2570,11 @@ const FCData = {
                       (ev) => ev.event_name === 'user_password_updated' && String(ev.user_contact || '').toLowerCase() === em
                     );
                 } catch (e) {}
+                if (isGoogleOAuth) {
+                  try {
+                    localStorage.setItem('fc_oauth_user_' + em, 'google');
+                  } catch (e) {}
+                }
                 if (isGoogleOAuth && !hasPw && window.S) {
                   S.oauthPwForm = {
                     email: em,
