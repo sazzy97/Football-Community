@@ -2173,7 +2173,7 @@ SC.explore=()=>{const k=S.sub.explore;let body='';S.q=S.q||{};
   const etabs=['All','Professional matches','Grassroots','Local tournaments','Academy','School','University','Friendly','Festival','Charity','Training','Trials'];
   const ec=S.fil.ecat||'All';
   const q=(S.q.event||'').trim().toLowerCase();
-  const flist=fixtures.filter(f=>getEffectiveMatchStatus(f)!=='Completed'&&(!q||String(f.h||'').toLowerCase().includes(q)||String(f.a||'').toLowerCase().includes(q)||String(f.v||'').toLowerCase().includes(q)||String(f.comp||'').toLowerCase().includes(q)));
+  const flist=dedupeFixtures(fixtures.filter(f=>getEffectiveMatchStatus(f)!=='Completed'&&(!q||String(f.h||'').toLowerCase().includes(q)||String(f.a||'').toLowerCase().includes(q)||String(f.v||'').toLowerCase().includes(q)||String(f.comp||'').toLowerCase().includes(q))));
   const elist=events.filter(e=>(ec==='All'||e.cat.toLowerCase().includes(ec.toLowerCase()))&&(!q||String(e.title||'').toLowerCase().includes(q)||String(e.venue||'').toLowerCase().includes(q)||String(e.cat||'').toLowerCase().includes(q)||String(e.org||'').toLowerCase().includes(q)));
   body=`<div class="row"><div class="grow search">${ic('search')}<input id="q_event" value="${S.q.event||''}" oninput="setSearch('event',this.value,'q_event')" placeholder="Search fixtures, events or venues"></div>${q?`<button class="btn sm ghost" onclick="setSearch('event','','q_event')">Clear</button>`:''}</div>
   <div class="col" style="margin-top:12px">
@@ -4500,8 +4500,9 @@ SC.team=id=>{
  if(squadMembers.length===0)pushMember('Team Captain','Captain');
 
  fixtures.forEach(f=>getEffectiveMatchStatus(f));
- const tUpcoming=fixtures.filter(f=>((f.h||'').toLowerCase()===t.name.toLowerCase()||(f.a||'').toLowerCase()===t.name.toLowerCase())&&f.s!=='Completed');
- const tHistory=fixtures.filter(f=>((f.h||'').toLowerCase()===t.name.toLowerCase()||(f.a||'').toLowerCase()===t.name.toLowerCase())&&f.s==='Completed');
+ const tAll=dedupeFixtures(fixtures.filter(f=>normMatchStr(f.h)===normMatchStr(t.name)||normMatchStr(f.a)===normMatchStr(t.name)));
+ const tUpcoming=tAll.filter(f=>getEffectiveMatchStatus(f)!=='Completed');
+ const tHistory=tAll.filter(f=>getEffectiveMatchStatus(f)==='Completed');
 
  return `${hdr('Team',`<button class="round" onclick="openShare('team','${t.id}')">${ic('share')}</button>`)}
  ${tTabs.length>1?tabsUI('teamTab',tTabs):''}
@@ -5459,6 +5460,56 @@ const startCreateFixture=(compName,resetDraft)=>{
  go('createFixture');
 };
 /* ===== Competition-aware fixture helpers (default venue + enrolled-team dropdowns) ===== */
+const normMatchStr=s=>String(s||'').trim().toLowerCase().replace(/\s+/g,' ');
+const fixturePairDateKey=f=>{
+  const h=normMatchStr(f&&f.h),a=normMatchStr(f&&f.a);
+  if(!h||!a)return '';
+  const pair=[h,a].sort().join('||');
+  const datePart=normMatchStr(String((f&&f.t)||'').split('·')[0]);
+  return pair+'|'+datePart;
+};
+const findDuplicateFixture=(h,a,t,comp)=>{
+  const hN=normMatchStr(h),aN=normMatchStr(a);
+  if(!hN||!aN)return null;
+  const pair=[hN,aN].sort().join('||');
+  const dateN=normMatchStr(String(t||'').split('·')[0]);
+  const compN=normMatchStr(comp);
+  const regComp=compN?getCompByName(comp):null;
+  return fixtures.find(ex=>{
+    const exPair=[normMatchStr(ex.h),normMatchStr(ex.a)].sort().join('||');
+    if(exPair!==pair)return false;
+    const exDate=normMatchStr(String(ex.t||'').split('·')[0]);
+    if(dateN&&exDate&&dateN===exDate)return true;
+    if(regComp&&normMatchStr(ex.comp)===compN)return true;
+    return false;
+  })||null;
+};
+const dedupeFixtures=list=>{
+  const byKey=new Map();
+  const out=[];
+  const scorePriority=f=>{
+    let s=0;
+    if(f&&f.comp&&getCompByName(f.comp))s+=10;
+    if(f&&f.comp&&normMatchStr(f.comp)!=='friendly match'&&normMatchStr(f.comp)!=='lagos grassroots cup')s+=3;
+    if(f&&f.sc)s+=2;
+    if(f&&Array.isArray(f.goalscorers)&&f.goalscorers.length)s+=1;
+    return s;
+  };
+  for(const f of (list||[])){
+    const k=fixturePairDateKey(f);
+    if(!k){out.push(f);continue}
+    const existing=byKey.get(k);
+    if(!existing){
+      byKey.set(k,f);
+      out.push(f);
+    }else if(scorePriority(f)>scorePriority(existing)){
+      const idx=out.indexOf(existing);
+      if(idx>=0)out[idx]=f;
+      byKey.set(k,f);
+    }
+  }
+  return out;
+};
 const escAttr=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 const getCompByName=name=>{
  const n=String(name||'').trim().toLowerCase();
@@ -5654,9 +5705,28 @@ function publishFixture(){
    }
  }
  const rows=(Array.isArray(f.frows)&&f.frows.length)?f.frows:[{h:f.fh||'',a:f.fa||'',v:f.fvenue||'Venue to be confirmed',date:f.fdate||getTodayLabel(),time:f.ftime||'16:00–17:30',status:f.fstatus||'Upcoming',score:f.fscore||''}];
+ const compNameCheck=(f.fcomp||'').trim();
+ const regCompCheck=compNameCheck?getCompByName(compNameCheck):null;
+ if(regCompCheck&&!isCompCreator(regCompCheck)){
+   toast('Only the organiser of '+regCompCheck.name+' can publish fixtures for this competition');
+   return;
+ }
  for(let i=0;i<rows.length;i++){
    if(!(rows[i].h||'').trim()||!(rows[i].a||'').trim()){
      toast(`Please enter Home and Away team names for Fixture #${i+1}`);
+     return;
+   }
+   const rowKickoff=(rows[i].date||getTodayLabel())+' · '+(rows[i].time||'16:00–17:30').trim();
+   const dup=findDuplicateFixture(rows[i].h,rows[i].a,rowKickoff,compNameCheck);
+   if(dup){
+     showModal({
+       title:'Fixture Already Published ⚽',
+       sub:`${dup.h} vs ${dup.a} (${dup.t}) is already live${dup.comp?' under '+dup.comp:''}. To prevent duplicates, everyone sees that single official fixture on Matches & Events and both teams' profiles.`,
+       meta:[['Match',`${dup.h} vs ${dup.a}`],['Competition',dup.comp||'Match Fixture'],['Kickoff',dup.t]],
+       primary:'Open Existing Fixture',
+       primaryFn:()=>go('match',dup.id),
+       secondary:'Close'
+     });
      return;
    }
  }
@@ -6700,7 +6770,7 @@ ${DraftManager.count()?`<div class="card row sp" style="margin:14px 0 0;padding:
 <div class="deck" onclick="go('venue',0)"><div ${pic('venue1',200)}><span class="pill-w">2.1 km</span><div class="dk"><div><div class="dkt">Lekki Goal Arena</div><div class="dks">${ic('pin')} Lekki Phase 1 · ${ic('star')} 4.7</div></div><div class="dkp">${N(25000)}<small>/hr</small></div></div></div></div>
 <div class="qrow"><button class="qa" onclick="jump('venues')"><i>${ic('pin')}</i>Book Pitch</button><button class="qa" onclick="startCreateGame()"><i>${ic('plus')}</i>Create Game</button><button class="qa" onclick="jump('events')"><i>${ic('trophy')}</i>Events</button><button class="qa" onclick="S.sub.community='Teams';tab('community')"><i>${ic('users')}</i>Teams</button></div>
 <h2 class="sec">Open games near you <a onclick="jump('games')">See all ${ic('chev')}</a></h2>${games.length?`<div class="hscroll">${games.map(g=>`<div style="width:276px">${gameCard(g)}</div>`).join('')}</div>`:`<div class="card small muted" style="text-align:center;padding:16px">No open games yet. <a style="color:var(--brand);font-weight:600;cursor:pointer" onclick="startCreateGame()">Host the first game</a></div>`}
-${(()=>{const hf=fixtures.filter(f=>getEffectiveMatchStatus(f)!=='Completed');return hf.length?`<h2 class="sec">Fixtures to watch near you <a onclick="jump('events')">See all ${ic('chev')}</a></h2><div class="list">${hf.slice(0,3).map(matchRow).join('')}</div>`:''})()}
+${(()=>{const hf=dedupeFixtures(fixtures.filter(f=>getEffectiveMatchStatus(f)!=='Completed'));return hf.length?`<h2 class="sec">Fixtures to watch near you <a onclick="jump('events')">See all ${ic('chev')}</a></h2><div class="list">${hf.slice(0,3).map(matchRow).join('')}</div>`:''})()}
 <h2 class="sec">Nearby pitches <a onclick="jump('venues')">See all ${ic('chev')}</a></h2><div class="list">${venues.map(v=>`<div class="card vrow" onclick="go('venue',${v.id})"><div class="img has th" style="background-image:url(img/${v.im}.jpg)"></div><div class="grow"><div class="b">${v.name}</div><div class="sub small">${ic('pin')} ${v.area} · ${v.km} km</div><div class="row" style="gap:8px;margin-top:8px"><span class="tag ${v.id==1?'warn':'ok'}">${slotsLeft[v.id]}</span><span class="rate small">${ic('star')}${v.rating}</span></div></div>${ic('chev')}</div>`).join('')}</div>
 ${events.length?`<h2 class="sec">Upcoming football events <a onclick="jump('events')">See all ${ic('chev')}</a></h2><div class="hscroll">${events.slice(0,3).map(e=>`<div style="width:284px">${eventCard(e)}</div>`).join('')}</div>`:''}
 ${comps.length?`<h2 class="sec">Popular competitions</h2><div class="list">${comps.map(c=>`<div class="card row" onclick="go('comp',${c.id})"><div class="badge" style="background:var(--accent);color:var(--accent-ink)">${ic('trophy')}</div><div class="grow"><div class="b">${c.name}</div><div class="sub">${c.type} · ${c.season}</div></div>${ic('chev')}</div>`).join('')}</div>`:''}
@@ -7009,6 +7079,6 @@ try{
 setTheme('light');
 render();
 </script>
-<script src="fc-data.js?v=38"></script>
+<script src="fc-data.js?v=39"></script>
 </body>
 </html>
