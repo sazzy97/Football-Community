@@ -3865,6 +3865,307 @@ const removeTeamBanner=()=>{
   if(S.form){delete S.form.tbanner;toast('Banner removed');render()}
 };
 /* ===== Team Squad Chat Helpers ===== */
+/* ===== Team Join Requests & 1-on-1 Screening Chat ===== */
+const getTeamJoinRequests=t=>{
+  if(!t)return [];
+  const list=Array.isArray(t.joinRequests)?t.joinRequests:[];
+  try{
+    const localReqs=JSON.parse(localStorage.getItem('fc_team_join_reqs')||'{}')[String(t.id)]||[];
+    localReqs.forEach(lr=>{
+      if(!list.some(r=>String(r.id)===String(lr.id))){
+        list.push(lr);
+      }
+    });
+  }catch(e){}
+  return list;
+};
+const getMyTeamJoinRequest=t=>{
+  if(!t)return null;
+  const em=currentUserEmail();
+  const nm=(S.user&&S.user.name||'').trim().toLowerCase();
+  return getTeamJoinRequests(t).find(r=>
+    (em&&r.player_email&&r.player_email.toLowerCase()===em)||
+    (nm&&nm!=='guest'&&r.player_name&&r.player_name.trim().toLowerCase()===nm)
+  )||null;
+};
+const getInquiryThreadKey=(teamId,playerKey)=>`${String(teamId)}__${String(playerKey||'').trim().toLowerCase()}`;
+const getTeamInquiryMessages=(teamId,playerKey)=>{
+  try{
+    const tk=getInquiryThreadKey(teamId,playerKey);
+    const all=JSON.parse(localStorage.getItem('fc_team_inquiries')||'{}');
+    return Array.isArray(all[tk])?all[tk]:[];
+  }catch(e){return [];}
+};
+const openJoinTeamRequest=teamId=>{
+  if(!requireAuth('request to join a team squad'))return;
+  const t=findTeam(teamId);
+  if(!t)return;
+  S.joinReqForm={
+    teamId:t.id,
+    note:'',
+    phone:(S.user&&S.user.phone)||''
+  };
+  go('requestJoinTeam',t.id);
+};
+const submitTeamJoinRequest=teamId=>{
+  if(!requireAuth('request to join a team squad'))return;
+  const t=findTeam(teamId);
+  if(!t)return;
+  const jf=S.joinReqForm||{};
+  const myName=(S.user&&S.user.name||'Player').trim();
+  const myEmail=currentUserEmail()||(S.user&&S.user.email||'').trim().toLowerCase();
+  const myPos=Object.keys((S.user&&S.user.pos)||{}).filter(k=>S.user.pos[k]).join(', ')||'Midfielder';
+  const myFmts=Object.keys((S.user&&S.user.fmts)||{}).filter(k=>S.user.fmts[k]).join(', ')||'5-a-side, 7-a-side';
+  const myCard=getPlayerFifaCard({n:myName,pos:myPos,exp:(S.user&&S.user.exp)||'Intermediate',card:S.user&&S.user.card,isMe:true});
+  const reqObj={
+    id:makeUUID(),
+    team_id:t.id,
+    team_name:t.name,
+    player_name:myName,
+    player_email:myEmail,
+    player_phone:(jf.phone||'').trim(),
+    note:(jf.note||'').trim(),
+    pos:myPos,
+    exp:(S.user&&S.user.exp)||'Intermediate',
+    loc:(S.user&&S.user.loc)||'Lagos',
+    fmts:myFmts,
+    ovr:myCard.ovr,
+    posCode:myCard.posCode,
+    card:myCard,
+    status:'pending',
+    created_at:new Date().toISOString()
+  };
+  if(reqObj.player_phone&&S.user)S.user.phone=reqObj.player_phone;
+  t.joinRequests=Array.isArray(t.joinRequests)?t.joinRequests:[];
+  t.joinRequests.unshift(reqObj);
+  try{
+    const map=JSON.parse(localStorage.getItem('fc_team_join_reqs')||'{}');
+    map[String(t.id)]=map[String(t.id)]||[];
+    map[String(t.id)].unshift(reqObj);
+    localStorage.setItem('fc_team_join_reqs',JSON.stringify(map));
+  }catch(e){}
+  if(window.FCData){
+    FCData.record('app_events',{},'team_join_requested',{
+      request_id:reqObj.id,
+      team_id:String(t.id),
+      team_name:t.name,
+      player_name:reqObj.player_name,
+      player_email:reqObj.player_email,
+      player_phone:reqObj.player_phone,
+      note:reqObj.note,
+      pos:reqObj.pos,
+      exp:reqObj.exp,
+      loc:reqObj.loc,
+      fmts:reqObj.fmts,
+      ovr:reqObj.ovr,
+      posCode:reqObj.posCode,
+      status:'pending',
+      created_at:reqObj.created_at
+    });
+  }
+  S.joinReqForm=null;
+  replaceTop('team',t.id);
+  showModal({
+    title:'Join Request Sent! ⚽',
+    sub:`Your player profile, FIFA Rate Card (${myCard.ovr} OVR), and intro note have been sent to ${t.name}'s Captain & Coach.`,
+    meta:[
+      ['Team',t.name],
+      ['Your Card',`${myCard.ovr} OVR · ${myCard.posCode}`],
+      ['Next Step','You can chat 1-on-1 with the Captain/Coach while they review']
+    ],
+    primary:'Open 1-on-1 Chat',
+    primaryFn:()=>openTeamInquiry(t.id,myEmail||myName,myName),
+    secondary:'Back to Team'
+  });
+};
+const respondTeamJoinRequest=(teamId,reqId,decision)=>{
+  const t=findTeam(teamId);
+  if(!t||!isTeamCaptainOrCoach(t)){
+    toast('Only the team Captain or Coach can accept or decline requests');
+    return;
+  }
+  const reqs=getTeamJoinRequests(t);
+  const r=reqs.find(x=>String(x.id)===String(reqId));
+  if(!r)return;
+  r.status=decision;
+  try{
+    const map=JSON.parse(localStorage.getItem('fc_team_join_reqs')||'{}');
+    const arr=map[String(t.id)]||[];
+    const lr=arr.find(x=>String(x.id)===String(reqId));
+    if(lr)lr.status=decision;
+    localStorage.setItem('fc_team_join_reqs',JSON.stringify(map));
+  }catch(e){}
+  if(decision==='accepted'){
+    t.members=Array.isArray(t.members)?t.members:[];
+    const exists=t.members.some(m=>{
+      const mName=Array.isArray(m)?m[0]:(m&&typeof m==='object'?m.name:m);
+      const mEmail=(m&&typeof m==='object'&&!Array.isArray(m)&&m.email)||'';
+      return (r.player_email&&mEmail&&String(mEmail).toLowerCase()===r.player_email.toLowerCase())||(mName&&String(mName).toLowerCase()===r.player_name.toLowerCase());
+    });
+    if(!exists){
+      t.members.push({name:r.player_name,email:r.player_email||'',role:'Player'});
+      t.m=Math.max(t.m||1,t.members.length);
+    }
+    try{
+      const customTeams=JSON.parse(localStorage.getItem('fc_custom_teams')||'[]');
+      const cIdx=customTeams.findIndex(x=>x.name&&x.name.toLowerCase()===t.name.toLowerCase());
+      if(cIdx>=0)customTeams[cIdx]={...customTeams[cIdx],...t};
+      else customTeams.unshift(t);
+      localStorage.setItem('fc_custom_teams',JSON.stringify(customTeams));
+    }catch(e){}
+  }
+  if(window.FCData){
+    FCData.persistLocal();
+    FCData.record('app_events',{},'team_join_responded',{
+      request_id:String(r.id),
+      team_id:String(t.id),
+      team_name:t.name,
+      player_name:r.player_name,
+      player_email:r.player_email,
+      status:decision,
+      responded_by:S.user.name||'Captain'
+    });
+    if(decision==='accepted'){
+      FCData.record('app_events',{},'team_updated',{
+        team_id:t.id,
+        team_name:t.name,
+        captain_name:t.captain_name||t.owner_name||'',
+        captain_contact:t.captain_contact||t.owner_contact||'',
+        coach_name:t.coach_name||'',
+        coach_contact:t.coach_contact||'',
+        members:t.members
+      });
+    }
+  }
+  toast(decision==='accepted'?`${r.player_name} accepted into ${t.name}! ✓`:`Request from ${r.player_name} declined`);
+  render();
+};
+const openTeamInquiry=(teamId,playerKey,playerName)=>{
+  if(!requireAuth('message the team captain or applicant'))return;
+  const t=findTeam(teamId);
+  if(!t)return;
+  const pk=String(playerKey||currentUserEmail()||S.user.name||'player').trim().toLowerCase();
+  S.inquiryCtx={teamId:t.id,teamName:t.name,playerKey:pk,playerName:playerName||S.user.name||'Player'};
+  go('teamInquiry');
+};
+const sendTeamInquiryMessage=()=>{
+  if(!requireAuth('send a 1-on-1 message'))return;
+  const ctx=S.inquiryCtx;
+  if(!ctx)return;
+  const inp=document.getElementById('team_inq_inp');
+  const text=(inp&&inp.value||'').trim();
+  if(!text)return;
+  const t=findTeam(ctx.teamId);
+  const myRole=(t&&isTeamCaptainOrCoach(t))?(t.role||'Captain / Coach'):'Applicant';
+  const tk=getInquiryThreadKey(ctx.teamId,ctx.playerKey);
+  const myEmail=currentUserEmail()||(S.user&&S.user.email||'').toLowerCase();
+  const msg={
+    id:makeUUID(),
+    sender:S.user.name||'Player',
+    sender_email:myEmail,
+    role:myRole,
+    text,
+    time:new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}),
+    created_at:new Date().toISOString(),
+    isMe:true
+  };
+  try{
+    const all=JSON.parse(localStorage.getItem('fc_team_inquiries')||'{}');
+    all[tk]=all[tk]||[];
+    all[tk].push(msg);
+    localStorage.setItem('fc_team_inquiries',JSON.stringify(all));
+  }catch(e){}
+  if(window.FCData){
+    FCData.record('app_events',{},'team_inquiry_message',{
+      thread_key:tk,
+      team_id:String(ctx.teamId),
+      team_name:ctx.teamName,
+      player_key:ctx.playerKey,
+      player_name:ctx.playerName,
+      sender_name:msg.sender,
+      sender_email:myEmail,
+      sender_role:myRole,
+      text,
+      created_at:msg.created_at
+    });
+  }
+  if(inp)inp.value='';
+  render();
+};
+const formatWhatsAppUrl=(phone,msgText)=>{
+  const digits=String(phone||'').replace(/[^0-9]/g,'');
+  if(!digits)return '';
+  const intl=digits.startsWith('0')?'234'+digits.slice(1):digits;
+  return `https://wa.me/${intl}?text=${encodeURIComponent(msgText||'')}`;
+};
+SC.requestJoinTeam=id=>{
+  const t=findTeam(id);
+  if(!t)return `${hdr('Join Squad')}<div class="card"><p>Team not found.</p></div>`;
+  const jf=S.joinReqForm||{teamId:t.id,note:'',phone:(S.user&&S.user.phone)||''};
+  S.joinReqForm=jf;
+  const myName=(S.user&&S.user.name)||'Player';
+  const myPos=Object.keys((S.user&&S.user.pos)||{}).filter(k=>S.user.pos[k]).join(', ')||'Midfielder';
+  const myCard=getPlayerFifaCard({n:myName,pos:myPos,exp:(S.user&&S.user.exp)||'Intermediate',card:S.user&&S.user.card,isMe:true});
+  return `${hdr('Request to Join Squad')}
+  <div class="card row" style="gap:12px;margin-bottom:14px;background:var(--surface2)">
+    ${t.logo?`<img src="${t.logo}" style="width:46px;height:46px;border-radius:12px;object-fit:cover;border:1.5px solid var(--accent)">`:crest(t.name,46)}
+    <div class="grow">
+      <div class="b">${t.name}</div>
+      <div class="sub small">${t.loc} · ${t.fmt} · Captain: ${t.captain_name||t.owner_name||'Team Captain'}</div>
+    </div>
+  </div>
+  <div class="card row" style="gap:12px;margin-bottom:14px">
+    <div class="fc-mini-badge ${myCard.theme&&myCard.theme!=='epic'?'theme-'+myCard.theme:''}"><b>${myCard.ovr}</b><small>${myCard.posCode}</small></div>
+    <div class="grow">
+      <div class="b small">Profile Shared with Captain &amp; Coach</div>
+      <div class="sub small">${myName} · ${myPos} · ${(S.user&&S.user.exp)||'Intermediate'} · ${(S.user&&S.user.loc)||'Lagos'}</div>
+    </div>
+  </div>
+  <div class="field">Intro Note for Captain / Coach
+    <textarea rows="3" style="width:100%;box-sizing:border-box;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--text);font-size:13px;outline:none;font-family:inherit;resize:vertical" oninput="S.joinReqForm.note=this.value" placeholder="e.g. I play RW/CF, available weekends and Wednesday evenings. Looking for a competitive 7-a-side squad!">${escAttr(jf.note||'')}</textarea>
+  </div>
+  <div class="field">WhatsApp / Phone Number (optional — for quick trial coordination)
+    <input type="tel" value="${escAttr(jf.phone||'')}" oninput="S.joinReqForm.phone=this.value" placeholder="e.g. 08012345678">
+  </div>
+  <div class="col" style="gap:10px;margin-top:16px;width:100%">
+    <button type="button" class="btn" style="width:100%" onclick="submitTeamJoinRequest('${t.id}')">Send Join Request to ${t.name}</button>
+    <button type="button" class="btn ghost" style="width:100%" onclick="back()">Cancel</button>
+  </div>`;
+};
+SC.teamInquiry=()=>{
+  const ctx=S.inquiryCtx;
+  if(!ctx)return `${hdr('1-on-1 Chat')}<div class="card"><p>No conversation selected.</p></div>`;
+  const t=findTeam(ctx.teamId);
+  const isCap=Boolean(t&&isTeamCaptainOrCoach(t));
+  const msgs=getTeamInquiryMessages(ctx.teamId,ctx.playerKey);
+  const req=t?getTeamJoinRequests(t).find(r=>(r.player_email&&r.player_email.toLowerCase()===ctx.playerKey)||(r.player_name&&r.player_name.trim().toLowerCase()===ctx.playerKey)):null;
+  const waLink=(req&&req.player_phone)?formatWhatsAppUrl(req.player_phone,`Hi ${req.player_name}, regarding your request to join ${ctx.teamName} on Football Community:`):'';
+  return `${hdr('1-on-1 Trial Chat')}
+  <div class="card row sp" style="margin-bottom:12px;background:var(--surface2)">
+    <div class="row" style="gap:10px">
+      ${t&&t.logo?`<img src="${t.logo}" style="width:36px;height:36px;border-radius:10px;object-fit:cover">`:crest(ctx.teamName,36)}
+      <div>
+        <div class="b small">${isCap?`${ctx.playerName} · Applicant`:`${ctx.teamName} · Captain/Coach`}</div>
+        <div class="muted" style="font-size:11px">🔒 Private 1-on-1 Screening Chat (Not visible in Squad Chat)</div>
+      </div>
+    </div>
+    ${waLink?`<a href="${waLink}" target="_blank" rel="noopener" class="btn sm" style="padding:5px 10px;font-size:11px;text-decoration:none;background:#25D366;color:#fff">WhatsApp</a>`:''}
+  </div>
+  <div class="card" style="min-height:240px;max-height:360px;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:12px;margin-bottom:12px">
+    ${msgs.length===0?`<div class="sub small" style="text-align:center;margin:auto;padding:16px">No messages yet. Discuss position, availability, or trial training time here before accepting into the squad!</div>`:msgs.map(m=>`
+      <div style="align-self:${m.isMe?'flex-end':'flex-start'};max-width:82%;background:${m.isMe?'var(--brand)':'var(--surface)'};color:${m.isMe?'#fff':'var(--text)'};border:${m.isMe?'none':'1px solid var(--line)'};border-radius:14px;padding:8px 12px;font-size:13px;line-height:1.4;box-shadow:var(--sh-1)">
+        ${m.isMe?'':`<div class="row sp" style="gap:8px;margin-bottom:2px"><span class="b small" style="color:var(--accent);font-size:11px">${m.sender}</span><span class="muted" style="font-size:9.5px">${m.role||''}</span></div>`}
+        <div>${m.text}</div>
+        <div style="text-align:right;font-size:9.5px;opacity:.7;margin-top:3px">${m.time||''}</div>
+      </div>
+    `).join('')}
+  </div>
+  <div class="row" style="gap:8px">
+    <input id="team_inq_inp" class="grow" style="padding:10px 14px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--text);font-size:13px;outline:none" placeholder="Write a message..." onkeydown="if(event.key==='Enter')sendTeamInquiryMessage()">
+    <button class="btn sm" style="width:44px;height:42px;padding:0;display:grid;place-items:center" onclick="sendTeamInquiryMessage()">${ic('send')}</button>
+  </div>`;
+};
+
 const getTeamChatMessages=teamId=>{
   try{
     const all=JSON.parse(localStorage.getItem('fc_team_chats')||'{}');
@@ -4116,8 +4417,45 @@ SC.team=id=>{
      <button class="btn sm ghost" style="background:rgba(255,255,255,.14);color:#fff" onclick="openShare('team','${t.id}')">${ic('share')}Share team</button>
    </div>
  </div>
+ ${(()=>{
+    const pendingReqs=isCapOrCoach?getTeamJoinRequests(t).filter(r=>r.status==='pending'):[];
+    if(!pendingReqs.length)return '';
+    return `
+    <div class="card" style="margin-top:14px;border:1.5px solid var(--accent);background:var(--surface2)">
+      <div class="row sp" style="margin-bottom:8px">
+        <span class="tag gold">📩 Pending Join Requests (${pendingReqs.length})</span>
+        <span class="small muted">Captain / Coach Review</span>
+      </div>
+      <div class="list">
+        ${pendingReqs.map(r=>{
+          const pKey=(r.player_email||r.player_name||'').replace(/'/g,"\'");
+          const pNameSafe=(r.player_name||'Player').replace(/'/g,"\'");
+          const waUrl=r.player_phone?formatWhatsAppUrl(r.player_phone,`Hi ${r.player_name}, I received your request to join ${t.name} on Football Community.`):'';
+          return `
+          <div class="card" style="padding:12px;background:var(--surface)">
+            <div class="row" style="gap:10px;align-items:flex-start">
+              <div class="fc-mini-badge" style="width:38px;height:44px;flex:none"><b>${r.ovr||80}</b><small>${r.posCode||'MID'}</small></div>
+              <div class="grow" style="min-width:0">
+                <div class="b">${r.player_name}</div>
+                <div class="sub small">${r.pos||'Midfielder'} · ${r.exp||'Intermediate'} · ${r.loc||'Lagos'}</div>
+                ${r.note?`<div class="small" style="margin-top:6px;padding:6px 8px;background:var(--surface2);border-radius:8px;line-height:1.4">"${escAttr(r.note)}"</div>`:''}
+                ${r.player_phone?`<div class="muted" style="font-size:11px;margin-top:4px">📞 ${r.player_phone}</div>`:''}
+              </div>
+            </div>
+            <div class="col" style="gap:6px;margin-top:10px">
+              <button type="button" class="btn sm ghost" style="width:100%" onclick="go('player','${pNameSafe}')">👤 View Full FIFA Card &amp; Profile</button>
+              <button type="button" class="btn sm ghost" style="width:100%" onclick="openTeamInquiry('${t.id}','${pKey}','${pNameSafe}')">💬 1-on-1 Screening Chat</button>
+              ${waUrl?`<a href="${waUrl}" target="_blank" rel="noopener" class="btn sm ghost" style="width:100%;text-align:center;text-decoration:none;box-sizing:border-box;color:#16834A;border-color:#16834A">WhatsApp ${r.player_name.split(' ')[0]}</a>`:''}
+              <button type="button" class="btn sm" style="width:100%" onclick="respondTeamJoinRequest('${t.id}','${r.id}','accepted')">✓ Accept into ${t.name} Squad</button>
+              <button type="button" class="btn sm ghost" style="width:100%;color:var(--bad)" onclick="respondTeamJoinRequest('${t.id}','${r.id}','declined')">✕ Decline</button>
+            </div>
+          </div>`;
+        }).join('')}
+      </div>
+    </div>`;
+  })()}
  <div class="row sp" style="margin-top:16px;margin-bottom:8px">
-   <h2 class="sec" style="margin:0">Squad &amp; Leadership <span class="small muted">(${squadMembers.length})</span></h2>
+  <h2 class="sec" style="margin:0">Squad &amp; Leadership <span class="small muted">(${squadMembers.length})</span></h2>
    ${isCapOrCoach?`<button type="button" class="btn sm ghost" style="padding:5px 10px;font-size:11.5px" onclick="S.showAddSquadMember=!S.showAddSquadMember;render()">${ic('plus')}${S.showAddSquadMember?'Close':'Add Player / Coach'}</button>`:''}
  </div>
  ${isCapOrCoach&&S.showAddSquadMember?`
@@ -4139,7 +4477,16 @@ SC.team=id=>{
  <div class="list">${squadMembers.map(m=>{const c=getPlayerFifaCard({n:m[0]});const safeM=m[0].replace(/'/g,"\\'");return `<div class="card row" style="cursor:pointer" onclick="go('player',${m[0]===(S.user.name||'You')?'null':`'${safeM}'`})"><div class="fc-mini-badge ${c.theme&&c.theme!=='epic'?'theme-'+c.theme:''}" style="width:38px;height:44px"><b style="font-size:14px">${c.ovr}</b><small style="font-size:8.5px">${c.posCode}</small></div><b class="grow">${m[0]}</b><span class="tag ${m[1].includes('Captain')?'gold':m[1].includes('Coach')?'ok':''}">${m[1]}</span></div>`}).join('')}</div>
  <h2 class="sec">Upcoming matches</h2>${tUpcoming.length?`<div class="list">${tUpcoming.map(matchRow).join('')}</div>`:`<div class="card small muted" style="text-align:center;padding:16px">No upcoming fixtures scheduled for ${t.name} yet.</div>`}
  <h2 class="sec">Match history</h2>${tHistory.length?`<div class="list">${tHistory.map(matchRow).join('')}</div>`:`<div class="card small muted" style="text-align:center;padding:16px">No completed matches recorded yet.</div>`}
- ${isTeamPlayer?'':`<button class="btn ghost" style="margin-top:14px" onclick="if(!requireAuth('request to join a team squad'))return;showModal({title:'Join Request Sent!',sub:'The team captain/coach will review your request to join '+t.name+'. Once added to the squad, you will unlock access to the private squad chat.',meta:[['Team','${t.name}'],['Location','${t.loc}'],['Format','${t.fmt}']],primary:'Done'})">Request to join squad</button>`}<div style="text-align:center;margin-top:10px"><a class="small muted" style="cursor:pointer" onclick="showModal({title:'Report Submitted',sub:'Thank you. Our moderation team will review this team profile (PRD §15.5).',primary:'Close'})">Report team</a></div>`};
+ ${(()=>{
+    if(isTeamPlayer)return '';
+    const myReq=getMyTeamJoinRequest(t);
+    if(myReq&&myReq.status==='pending'){
+      const pk=(myReq.player_email||myReq.player_name||'').replace(/'/g,"\'");
+      const pn=(myReq.player_name||'Player').replace(/'/g,"\'");
+      return `<div class="col" style="gap:8px;margin-top:14px"><button type="button" class="btn" style="width:100%" onclick="openTeamInquiry('${t.id}','${pk}','${pn}')">💬 Request Pending · Message Captain / Coach</button></div>`;
+    }
+    return `<button class="btn ghost" style="margin-top:14px;width:100%" onclick="openJoinTeamRequest('${t.id}')">Request to join squad</button>`;
+  })()}<div style="text-align:center;margin-top:10px"><a class="small muted" style="cursor:pointer" onclick="showModal({title:'Report Submitted',sub:'Thank you. Our moderation team will review this team profile (PRD §15.5).',primary:'Close'})">Report team</a></div>`};
 
 SC.createTeam=()=>{
  S.form=S.form||{};
@@ -4934,6 +5281,23 @@ SC.notifs=()=>{
      notes.push([`Player Skill Rated ⭐`,`${rn.rater} rated your ${rn.statLabel} (${rn.statKey.toUpperCase()}) on your FIFA Rate Card! · ${rn.time||'Recent'}`,'gold',`go('player')`]);
    }
  }catch(e){}
+ for(const tm of teams){
+   if(isTeamCaptainOrCoach(tm)){
+     const pend=getTeamJoinRequests(tm).filter(r=>r.status==='pending');
+     for(const r of pend){
+       notes.push([`New Squad Request · ${tm.name}`,`${r.player_name} (${r.ovr||80} OVR · ${r.pos||'Player'}) wants to join ${tm.name}. Tap to review.`,'gold',`go('team','${tm.id}')`]);
+     }
+   }else{
+     const mr=getMyTeamJoinRequest(tm);
+     if(mr&&mr.status==='accepted'){
+       notes.push([`Squad Request Accepted! 🎉`,`You are now in ${tm.name}'s squad and can access Team Chat.`,'ok',`go('team','${tm.id}')`]);
+     }else if(mr&&mr.status==='pending'){
+       const pk=(mr.player_email||mr.player_name||'').replace(/'/g,"\'");
+       const pn=(mr.player_name||'Player').replace(/'/g,"\'");
+       notes.push([`Request Pending · ${tm.name}`,`Tap to open 1-on-1 chat with ${tm.name}'s Captain/Coach.`,'',`openTeamInquiry('${tm.id}','${pk}','${pn}')`]);
+     }
+   }
+ }
  const myB=getUserBookings();
  for(const b of myB){
    notes.push(['Booking '+(b.status||b.payment_status||'confirmed'),`${b.venue_name} · ${b.booking_date} ${b.booking_time||b.time_slot||''} (Ref ${b.booking_ref})`,'ok',`S.sub.activity='Bookings';tab('activity')`]);
@@ -4968,17 +5332,19 @@ const resumeFixtureDraft=()=>{
 const startCreateFixture=(compName,resetDraft)=>{
  if(!requireAuth('publish match fixtures'))return;
  S.editingFixtureId=null;
+ const locked=Boolean(compName);
  const draft=DraftManager.has('fixture')?DraftManager.get('fixture').data:null;
  const draftComp=draft?(draft.fcomp||''):'';
- if(!resetDraft&&draft&&(compName?draftComp===compName:!draftComp)){
+ if(!resetDraft&&draft&&(locked?(draft.fLockedComp&&draftComp===compName):!draft.fLockedComp)){
    S.form=draft;
  }else{
    const initComp=compName||'';
    S.form={
      fcomp:initComp,
+     fLockedComp:locked,
      ffree:true,
      fprice:1500,
-     frows:[makeFixtureDraftRow(getCompDefaultVenue(initComp)||undefined,undefined,undefined,initComp?undefined:'')]
+     frows:[makeFixtureDraftRow(getCompDefaultVenue(initComp)||undefined,undefined,undefined,locked?undefined:'')]
    };
  }
  go('createFixture');
@@ -5044,14 +5410,18 @@ const setFixtureTeamText=(idx,side,val)=>{
  if(idx>=0)DraftManager.save('fixture',S.form);
 };
 const fixtureCompField=f=>{
- const names=comps.map(c=>c.name).filter(Boolean);
- if(f.fcomp&&!names.includes(f.fcomp))names.unshift(f.fcomp);
- return `<div class="field">Competition / Tournament (optional)<select onchange="setFixtureComp(this.value)"><option value="" ${!f.fcomp?'selected':''}>Not part of a competition (standalone match)</option>${names.map(n=>`<option value="${escAttr(n)}" ${n===f.fcomp?'selected':''}>${escAttr(n)}</option>`).join('')}</select></div>`;
+ if(f.fLockedComp&&f.fcomp){
+   return `<div class="field">Competition / Tournament<input value="${escAttr(f.fcomp)}" readonly style="opacity:.8;background:var(--surface2)"></div>`;
+ }
+ const chg=Array.isArray(f.frows)
+   ?`S.form.fcomp=this.value;DraftManager.save('fixture',S.form)`
+   :`S.form.fcomp=this.value`;
+ return `<div class="field">Competition / Tournament / Match Label (optional)<input value="${escAttr(f.fcomp||'')}" oninput="${chg}" placeholder="e.g. Friendly Match, Weekend 5s, Street Cup"></div>`;
 };
 const fixtureTeamField=(label,side,idx,o,compName,placeholder)=>{
  const k=idx>=0?side:(side==='h'?'fh':'fa');
  const val=o[k]||'',other=Boolean(o[k+'Other']);
- const enrolled=getCompEnrolledTeams(compName);
+ const enrolled=(S.form&&S.form.fLockedComp)?getCompEnrolledTeams(compName):[];
  if(!enrolled.length){
    return `<div class="field grow">${label}<input value="${escAttr(val)}" oninput="setFixtureTeamText(${idx},'${side}',this.value)" placeholder="${placeholder}"></div>`;
  }
@@ -5085,7 +5455,8 @@ const openEditFixture=id=>{
  S.editingFixtureId=f.id;
  const parts=(f.t||'Sat 28 Nov · 16:00').split('·');
  const pVal=+f.price||parseFee(f.fee);
- S.form={fh:f.h,fa:f.a,fcomp:(f.comp&&f.comp!=='Friendly Match')?f.comp:'',fvenue:f.v,fdate:(parts[0]||'Sat 28 Nov').trim(),ftime:(parts[1]||'16:00–17:30').trim(),ffree:pVal===0,fprice:pVal||1500,fstatus:f.s||'Upcoming',fscore:f.sc||'',fstage:f.stage||'Group Stage'};
+ const lockedEdit=Boolean(f.comp&&getCompByName(f.comp));
+ S.form={fh:f.h,fa:f.a,fcomp:(f.comp&&f.comp!=='Friendly Match')?f.comp:'',fLockedComp:lockedEdit,fvenue:f.v,fdate:(parts[0]||'Sat 28 Nov').trim(),ftime:(parts[1]||'16:00–17:30').trim(),ffree:pVal===0,fprice:pVal||1500,fstatus:f.s||'Upcoming',fscore:f.sc||'',fstage:f.stage||'Group Stage'};
  go('createFixture');
 };
 SC.createFixture=()=>{
@@ -6161,21 +6532,22 @@ function render(){
       <div class="cal-grid">${cells.join('')}</div>
       <div class="col" style="margin-top:18px"><button type="button" class="btn" onclick="applyPicker()">Confirm Date</button><button type="button" class="btn ghost" onclick="S.picker=null;render()">Cancel</button></div>`;
     }else{
-      const starts=['08:00','10:00','12:00','14:00','15:00','16:00','17:00','18:00','19:00','20:00','21:00'];
-      const ends=['09:30','11:30','13:30','15:30','16:30','17:30','18:30','19:30','20:30','21:30','22:30'];
-      phtml=`<h2 style="font-size:18px;margin-bottom:4px">Select Time Slot</h2><div class="sub small" style="margin-bottom:10px">Selected: <b id="pk_time_lbl">${pk.start} – ${pk.end}</b></div>
-      <div style="text-align:left;font-size:12px;font-weight:700;color:var(--muted)">Quick presets (Start time)</div>
-      <div class="time-grid">${starts.map((t,idx)=>`<button type="button" class="time-pill ${pk.start===t?'on':''}" onclick="S.picker.start='${t}';S.picker.end='${ends[idx]}';render()">${t}</button>`).join('')}</div>
-      <div style="text-align:left;font-size:12px;font-weight:700;color:var(--muted)">Quick presets (End time)</div>
-      <div class="time-grid">${ends.map(t=>`<button type="button" class="time-pill ${pk.end===t?'on':''}" onclick="S.picker.end='${t}';render()">${t}</button>`).join('')}</div>
-      <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line);text-align:left">
-        <div style="font-size:12px;font-weight:700;color:var(--brand);margin-bottom:8px">⏱️ Custom Time (Any exact start &amp; end time)</div>
-        <div style="display:flex;flex-direction:column;gap:14px">
-          <div class="field" style="margin:0;gap:8px;width:100%"><span class="small muted">Custom Start</span><input type="time" value="${pk.start}" style="padding:12px;font-weight:700;width:100%;box-sizing:border-box" oninput="S.picker.start=this.value;const el=document.getElementById('pk_time_lbl');if(el)el.textContent=S.picker.start+' – '+S.picker.end"></div>
-          <div class="field" style="margin:0;gap:8px;width:100%"><span class="small muted">Custom End</span><input type="time" value="${pk.end}" style="padding:12px;font-weight:700;width:100%;box-sizing:border-box" oninput="S.picker.end=this.value;const el=document.getElementById('pk_time_lbl');if(el)el.textContent=S.picker.start+' – '+S.picker.end"></div>
+      phtml=`<h2 style="font-size:18px;margin-bottom:4px">Select Time</h2>
+      <div class="sub small" style="margin-bottom:14px">Selected: <b id="pk_time_lbl" style="color:var(--brand)">${pk.start} – ${pk.end}</b></div>
+      <div style="display:flex;flex-direction:column;gap:14px;text-align:left">
+        <div class="field" style="margin:0;gap:6px;width:100%">
+          <span class="small muted">Start Time</span>
+          <input type="time" value="${pk.start}" style="padding:12px;font-weight:700;font-size:15px;width:100%;box-sizing:border-box;border-radius:12px;border:1px solid var(--line);background:var(--surface2);color:var(--text)" oninput="S.picker.start=this.value;const el=document.getElementById('pk_time_lbl');if(el)el.textContent=S.picker.start+' – '+S.picker.end">
+        </div>
+        <div class="field" style="margin:0;gap:6px;width:100%">
+          <span class="small muted">End Time</span>
+          <input type="time" value="${pk.end}" style="padding:12px;font-weight:700;font-size:15px;width:100%;box-sizing:border-box;border-radius:12px;border:1px solid var(--line);background:var(--surface2);color:var(--text)" oninput="S.picker.end=this.value;const el=document.getElementById('pk_time_lbl');if(el)el.textContent=S.picker.start+' – '+S.picker.end">
         </div>
       </div>
-      <div class="col" style="margin-top:14px"><button type="button" class="btn" onclick="applyPicker()">Confirm Time</button><button type="button" class="btn ghost" onclick="S.picker=null;render()">Cancel</button></div>`;
+      <div class="col" style="margin-top:18px;gap:10px;width:100%">
+        <button type="button" class="btn" style="width:100%" onclick="applyPicker()">Confirm Time</button>
+        <button type="button" class="btn ghost" style="width:100%" onclick="S.picker=null;render()">Cancel</button>
+      </div>`;
     }
     $('phone').insertAdjacentHTML('beforeend',`<div class="modal-backdrop picker-backdrop" onclick="S.picker=null;render()"><div class="modal-card" onclick="event.stopPropagation()">${phtml}</div></div>`);
   }
@@ -6460,6 +6832,6 @@ try{
 setTheme('light');
 render();
 </script>
-<script src="fc-data.js?v=33"></script>
+<script src="fc-data.js?v=34"></script>
 </body>
 </html>

@@ -1853,6 +1853,70 @@ const FCData = {
           }
         }
       } catch (e) {}
+
+      // 4. Hydrate team join requests & acceptance decisions
+      const reqEvs = allEvs
+        .filter((ev) => ['team_join_requested', 'team_join_responded'].includes(ev.event_name) && ev.properties)
+        .slice()
+        .reverse();
+      for (const t of teams) t.joinRequests = Array.isArray(t.joinRequests) ? t.joinRequests : [];
+      for (const ev of reqEvs) {
+        const p = ev.properties;
+        const target = teams.find(
+          (t) =>
+            (p.team_id && String(t.id) === String(p.team_id)) ||
+            (p.team_name && t.name.toLowerCase() === String(p.team_name).trim().toLowerCase())
+        );
+        if (!target) continue;
+        target.joinRequests = target.joinRequests || [];
+        if (ev.event_name === 'team_join_requested') {
+          const rid = String(p.request_id || ev.id || '');
+          const existsIdx = target.joinRequests.findIndex(
+            (r) => String(r.id) === rid || (p.player_email && r.player_email && r.player_email.toLowerCase() === String(p.player_email).toLowerCase() && r.status === 'pending')
+          );
+          const reqObj = {
+            id: rid,
+            team_id: target.id,
+            team_name: target.name,
+            player_name: p.player_name || 'Player',
+            player_email: (p.player_email || ev.user_contact || '').toLowerCase(),
+            player_phone: p.player_phone || '',
+            note: p.note || '',
+            pos: p.pos || 'Midfielder',
+            exp: p.exp || 'Intermediate',
+            loc: p.loc || 'Lagos',
+            fmts: p.fmts || '5-a-side, 7-a-side',
+            ovr: p.ovr || 80,
+            posCode: p.posCode || 'MID',
+            card: p.card || null,
+            status: p.status || 'pending',
+            created_at: p.created_at || ev.created_at || new Date().toISOString()
+          };
+          if (existsIdx >= 0) target.joinRequests[existsIdx] = { ...target.joinRequests[existsIdx], ...reqObj };
+          else target.joinRequests.unshift(reqObj);
+        } else if (ev.event_name === 'team_join_responded') {
+          const rid = String(p.request_id || '');
+          const rObj = target.joinRequests.find(
+            (r) => String(r.id) === rid || (p.player_email && r.player_email && r.player_email.toLowerCase() === String(p.player_email).toLowerCase())
+          );
+          if (rObj) rObj.status = p.status || 'accepted';
+          if (p.status === 'accepted' && p.player_name) {
+            target.members = Array.isArray(target.members) ? target.members : [];
+            const already = target.members.some(
+              (m) =>
+                (p.player_email && m.email && m.email.toLowerCase() === String(p.player_email).toLowerCase()) ||
+                m.name.toLowerCase() === String(p.player_name).trim().toLowerCase()
+            );
+            if (!already) {
+              target.members.push({ name: p.player_name, email: (p.player_email || '').toLowerCase(), role: 'Player' });
+              target.m = Math.max(target.m || 1, target.members.length);
+            }
+            if (authEmail && p.player_email && String(p.player_email).toLowerCase() === authEmail) {
+              target.role = target.role || 'Player';
+            }
+          }
+        }
+      }
     }
 
     // Reconstruct & merge real cloud Competitions (from local storage, event_submissions, and app_events)
@@ -2067,6 +2131,32 @@ const FCData = {
           }
         }
         localStorage.setItem('fc_team_chats', JSON.stringify(localChats));
+      } catch (e) {}
+    }
+
+    // Sync cloud 1-on-1 team inquiry messages across devices
+    const inqEvs = allEvs.filter((ev) => ev.event_name === 'team_inquiry_message' && ev.properties && ev.properties.thread_key);
+    if (inqEvs.length > 0) {
+      try {
+        const localInq = JSON.parse(localStorage.getItem('fc_team_inquiries') || '{}');
+        for (const ev of inqEvs) {
+          const p = ev.properties;
+          const tk = String(p.thread_key);
+          localInq[tk] = localInq[tk] || [];
+          if (!localInq[tk].some((m) => m.id === ev.id || (m.text === p.text && m.created_at === (p.created_at || ev.created_at)))) {
+            localInq[tk].push({
+              id: ev.id,
+              sender: p.sender_name || 'Player',
+              sender_email: (p.sender_email || ev.user_contact || '').toLowerCase(),
+              role: p.sender_role || 'Player',
+              text: p.text,
+              time: new Date(ev.created_at || p.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              created_at: ev.created_at || p.created_at,
+              isMe: Boolean((authEmail && (p.sender_email || ev.user_contact || '').toLowerCase() === authEmail) || (p.sender_name === (window.S && S.user && S.user.name)))
+            });
+          }
+        }
+        localStorage.setItem('fc_team_inquiries', JSON.stringify(localInq));
       } catch (e) {}
     }
 
@@ -2314,7 +2404,7 @@ const FCData = {
         }
       });
       navigator.serviceWorker
-        .register('./sw.js?v=33', { updateViaCache: 'none' })
+        .register('./sw.js?v=34', { updateViaCache: 'none' })
         .then((reg) => {
           this.swReady = true;
           if (reg && typeof reg.update === 'function') reg.update();
