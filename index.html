@@ -3486,18 +3486,20 @@ const renderMatchLineupsTab=(f,canEdit)=>{
 
 const getMatchStats=f=>{
   const def={
-    home:{saves:0,corners:0,shotsOnTarget:0,shotsOffTarget:0},
-    away:{saves:0,corners:0,shotsOnTarget:0,shotsOffTarget:0}
+    home:{possession:0,saves:0,corners:0,shotsOnTarget:0,shotsOffTarget:0},
+    away:{possession:0,saves:0,corners:0,shotsOnTarget:0,shotsOffTarget:0}
   };
   if(!f||!f.stats)return def;
   return {
     home:{
+      possession:Math.max(0,Math.min(100,+((f.stats.home&&f.stats.home.possession)||0))),
       saves:+((f.stats.home&&f.stats.home.saves)||0),
       corners:+((f.stats.home&&f.stats.home.corners)||0),
       shotsOnTarget:+((f.stats.home&&f.stats.home.shotsOnTarget)||0),
       shotsOffTarget:+((f.stats.home&&f.stats.home.shotsOffTarget)||0)
     },
     away:{
+      possession:Math.max(0,Math.min(100,+((f.stats.away&&f.stats.away.possession)||0))),
       saves:+((f.stats.away&&f.stats.away.saves)||0),
       corners:+((f.stats.away&&f.stats.away.corners)||0),
       shotsOnTarget:+((f.stats.away&&f.stats.away.shotsOnTarget)||0),
@@ -3609,15 +3611,46 @@ const removeMatchGoalscorer=idx=>{
   S.statsForm.goalscorers.splice(idx,1);
   render();
 };
+const buildMatchTimeline=f=>{
+  const base=Array.isArray(f&&f.timeline)?f.timeline:[];
+  const scorers=Array.isArray(f&&f.goalscorers)?f.goalscorers:[];
+  if(!scorers.length)return base;
+  const nonGoal=base.filter(t=>!String(t&&t[1]||'').includes('⚽ Goal'));
+  const parseMin=m=>{const n=parseInt(String(m||'').replace(/[^0-9]/g,''),10);return isNaN(n)?0:n};
+  const goalRows=scorers.map(g=>[
+    g.minute||'⚽',
+    `⚽ Goal · ${g.player} (${g.team||(g.side==='away'?f.a:f.h)})`
+  ]).sort((a,b)=>parseMin(b[0])-parseMin(a[0]));
+  const ftRows=nonGoal.filter(t=>t[0]==='FT');
+  const otherRows=nonGoal.filter(t=>t[0]!=='FT');
+  return [...ftRows,...goalRows,...otherRows];
+};
 const stepMatchStat=(side,key,delta)=>{
   if(!S.statsForm||!S.statsForm.stats||!S.statsForm.stats[side])return;
   const cur=+S.statsForm.stats[side][key]||0;
-  S.statsForm.stats[side][key]=Math.max(0,cur+delta);
+  let next=Math.max(0,cur+delta);
+  if(key==='possession'){
+    next=Math.min(100,next);
+    const other=side==='home'?'away':'home';
+    S.statsForm.stats[other].possession=100-next;
+  }
+  S.statsForm.stats[side][key]=next;
   render();
 };
 const setMatchStatVal=(side,key,val)=>{
   if(!S.statsForm||!S.statsForm.stats||!S.statsForm.stats[side])return;
-  S.statsForm.stats[side][key]=Math.max(0,parseInt(val,10)||0);
+  let next=Math.max(0,parseInt(val,10)||0);
+  if(key==='possession'){
+    next=Math.min(100,next);
+    const other=side==='home'?'away':'home';
+    const comp=100-next;
+    S.statsForm.stats[other].possession=comp;
+    if(typeof document!=='undefined'){
+      const otherEl=document.getElementById(`ms_stat_${other}_possession`);
+      if(otherEl)otherEl.value=comp;
+    }
+  }
+  S.statsForm.stats[side][key]=next;
 };
 const saveMatchStats=()=>{
   const sf=S.statsForm;
@@ -3625,8 +3658,21 @@ const saveMatchStats=()=>{
   const f=findFixture(sf.matchId);
   if(!f)return;
   commitPendingGoalscorer(sf,f,true);
+  if(typeof document!=='undefined'){
+    ['possession','shotsOnTarget','shotsOffTarget','corners','saves'].forEach(k=>{
+      ['home','away'].forEach(sd=>{
+        const el=document.getElementById(`ms_stat_${sd}_${k}`);
+        if(el&&typeof el.value==='string'&&el.value!==''){
+          let v=Math.max(0,parseInt(el.value,10)||0);
+          if(k==='possession')v=Math.min(100,v);
+          sf.stats[sd][k]=v;
+        }
+      });
+    });
+  }
   f.stats=JSON.parse(JSON.stringify(sf.stats));
   f.goalscorers=Array.isArray(sf.goalscorers)?JSON.parse(JSON.stringify(sf.goalscorers)):[];
+  f.timeline=buildMatchTimeline(f);
   if(!f.sc&&(f.s==='Live'||f.s==='Completed'))f.sc='0 : 0';
   if(window.FCData)FCData.updateFixture(f);
   S.sub.matchTab='Stats';
@@ -3652,6 +3698,7 @@ SC.editMatchStats=id=>{
   const subPool=pool.filter(p=>p.group==='Substitute');
   const squadPool=pool.filter(p=>p.group==='Squad');
   const statRows=[
+    ['possession','Ball Possession (%)'],
     ['shotsOnTarget','Shots on Target'],
     ['shotsOffTarget','Shots off Target'],
     ['corners','Corner Kicks'],
@@ -3726,13 +3773,13 @@ SC.editMatchStats=id=>{
         <div class="row sp" style="gap:10px">
           <div class="row grow" style="gap:6px;justify-content:center">
             <button type="button" class="round" style="width:30px;height:30px;font-size:14px" onclick="stepMatchStat('home','${key}',-1)">−</button>
-            <input type="number" min="0" value="${hVal}" style="width:52px;text-align:center;padding:6px 4px;border-radius:8px;border:1px solid var(--line);background:var(--surface2);color:var(--text);font-weight:700" oninput="setMatchStatVal('home','${key}',this.value)">
+            <input id="ms_stat_home_${key}" type="number" min="0" ${key==='possession'?'max="100"':''} value="${hVal}" style="width:52px;text-align:center;padding:6px 4px;border-radius:8px;border:1px solid var(--line);background:var(--surface2);color:var(--text);font-weight:700" oninput="setMatchStatVal('home','${key}',this.value)">
             <button type="button" class="round" style="width:30px;height:30px;font-size:14px" onclick="stepMatchStat('home','${key}',1)">+</button>
           </div>
           <span class="muted" style="font-size:11px">vs</span>
           <div class="row grow" style="gap:6px;justify-content:center">
             <button type="button" class="round" style="width:30px;height:30px;font-size:14px" onclick="stepMatchStat('away','${key}',-1)">−</button>
-            <input type="number" min="0" value="${aVal}" style="width:52px;text-align:center;padding:6px 4px;border-radius:8px;border:1px solid var(--line);background:var(--surface2);color:var(--text);font-weight:700" oninput="setMatchStatVal('away','${key}',this.value)">
+            <input id="ms_stat_away_${key}" type="number" min="0" ${key==='possession'?'max="100"':''} value="${aVal}" style="width:52px;text-align:center;padding:6px 4px;border-radius:8px;border:1px solid var(--line);background:var(--surface2);color:var(--text);font-weight:700" oninput="setMatchStatVal('away','${key}',this.value)">
             <button type="button" class="round" style="width:30px;height:30px;font-size:14px" onclick="stepMatchStat('away','${key}',1)">+</button>
           </div>
         </div>
@@ -3755,10 +3802,11 @@ const renderMatchStatsTab=(f,canEdit,effStatus)=>{
   const hScorers=scorers.filter(g=>g.side!=='away');
   const aScorers=scorers.filter(g=>g.side==='away');
   const rows=[
-    ['Shots on Target',st.home.shotsOnTarget,st.away.shotsOnTarget],
-    ['Shots off Target',st.home.shotsOffTarget,st.away.shotsOffTarget],
-    ['Corner Kicks',st.home.corners,st.away.corners],
-    ['Saves',st.home.saves,st.away.saves]
+    ['Ball Possession',st.home.possession,st.away.possession,'%'],
+    ['Shots on Target',st.home.shotsOnTarget,st.away.shotsOnTarget,''],
+    ['Shots off Target',st.home.shotsOffTarget,st.away.shotsOffTarget,''],
+    ['Corner Kicks',st.home.corners,st.away.corners,''],
+    ['Saves',st.home.saves,st.away.saves,'']
   ];
   return `
   <div class="card" style="margin-bottom:12px">
@@ -3771,12 +3819,13 @@ const renderMatchStatsTab=(f,canEdit,effStatus)=>{
       const tot=r[1]+r[2];
       const hPct=tot?Math.round((r[1]/tot)*100):50;
       const aPct=tot?100-hPct:50;
+      const suf=r[3]||'';
       return `
       <div style="margin-bottom:12px">
         <div class="row sp small" style="margin-bottom:4px">
-          <b>${r[1]}</b>
+          <b>${r[1]}${suf}</b>
           <span class="muted">${r[0]}</span>
-          <b>${r[2]}</b>
+          <b>${r[2]}${suf}</b>
         </div>
         <div class="row" style="height:6px;border-radius:99px;overflow:hidden;background:var(--surface2);gap:2px">
           <div style="width:${hPct}%;background:var(--brand);height:100%"></div>
@@ -3813,7 +3862,7 @@ SC.match=id=>{
  const sid=String(f.id),info=getAttendItem('fixture',f.id),k=S.sub.matchTab||'Timeline',gCount=f.going||1,cur=(S.attending&&S.attending[info.key])||null;
  const hasTix=S.tickets&&S.tickets[info.key],canEdit=isFixtureCreator(f);
  const isLive=effStatus==='Live',isDone=effStatus==='Completed';
- const tlItems=(f.timeline&&f.timeline.length)?f.timeline:[];
+ const tlItems=buildMatchTimeline(f);
  const mbody={
   Timeline:tlItems.length
     ? `<div class="list">${tlItems.map(t=>`<div class="card small row"><span class="tag ${String(t[1]).includes('Goal')||t[0]==='FT'?'ok':''}">${t[0]}</span><span class="grow">${t[1]}</span></div>`).join('')}</div>`
@@ -6947,6 +6996,6 @@ try{
 setTheme('light');
 render();
 </script>
-<script src="fc-data.js?v=36"></script>
+<script src="fc-data.js?v=37"></script>
 </body>
 </html>
