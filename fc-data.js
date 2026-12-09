@@ -731,7 +731,9 @@ const FCData = {
       creator_email: item.creator_email || '',
       stage: item.stage || '',
       timeline: item.timeline || [],
-      lineups: item.lineups || null
+      lineups: item.lineups || null,
+      goalscorers: Array.isArray(item.goalscorers) ? item.goalscorers : [],
+      stats: item.stats || null
     };
     await this.record(
       'event_submissions',
@@ -766,7 +768,9 @@ const FCData = {
       creator_email: item.creator_email || '',
       stage: item.stage || '',
       timeline: item.timeline || [],
-      lineups: item.lineups || null
+      lineups: item.lineups || null,
+      goalscorers: Array.isArray(item.goalscorers) ? item.goalscorers : [],
+      stats: item.stats || null
     };
     const ts = new Date().toISOString();
     this.db.app_events.unshift({
@@ -1530,6 +1534,8 @@ const FCData = {
           stage: p.stage || '',
           timeline: Array.isArray(p.timeline) ? p.timeline : [],
           lineups: p.lineups || null,
+          goalscorers: Array.isArray(p.goalscorers) ? p.goalscorers : [],
+          stats: p.stats || null,
           going: 1,
           attended: 0,
           tixSold: 0,
@@ -1569,6 +1575,8 @@ const FCData = {
           if (p.stage !== undefined) target.stage = p.stage;
           if (Array.isArray(p.timeline)) target.timeline = p.timeline;
           if (p.lineups) target.lineups = p.lineups;
+          if (Array.isArray(p.goalscorers)) target.goalscorers = p.goalscorers;
+          if (p.stats) target.stats = p.stats;
         }
       }
       const cloudFixtures = Object.values(cloudFixMap);
@@ -2306,7 +2314,7 @@ const FCData = {
         }
       });
       navigator.serviceWorker
-        .register('./sw.js?v=31', { updateViaCache: 'none' })
+        .register('./sw.js?v=32', { updateViaCache: 'none' })
         .then((reg) => {
           this.swReady = true;
           if (reg && typeof reg.update === 'function') reg.update();

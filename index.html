@@ -1402,6 +1402,7 @@ const AUTH_GATED_SCREENS={
   gamePay:'pay for an open game slot',
   editCard:'customize your FIFA Rate Card and avatar',
   editLineups:'publish or edit matchday lineups',
+  editMatchStats:'update match stats and goalscorers',
   drafts:'access and manage saved drafts'
 };
 const go=(s,a)=>{
@@ -3450,6 +3451,312 @@ const renderMatchLineupsTab=(f,canEdit)=>{
   `;
 };
 
+const getMatchStats=f=>{
+  const def={
+    home:{saves:0,corners:0,shotsOnTarget:0,shotsOffTarget:0},
+    away:{saves:0,corners:0,shotsOnTarget:0,shotsOffTarget:0}
+  };
+  if(!f||!f.stats)return def;
+  return {
+    home:{
+      saves:+((f.stats.home&&f.stats.home.saves)||0),
+      corners:+((f.stats.home&&f.stats.home.corners)||0),
+      shotsOnTarget:+((f.stats.home&&f.stats.home.shotsOnTarget)||0),
+      shotsOffTarget:+((f.stats.home&&f.stats.home.shotsOffTarget)||0)
+    },
+    away:{
+      saves:+((f.stats.away&&f.stats.away.saves)||0),
+      corners:+((f.stats.away&&f.stats.away.corners)||0),
+      shotsOnTarget:+((f.stats.away&&f.stats.away.shotsOnTarget)||0),
+      shotsOffTarget:+((f.stats.away&&f.stats.away.shotsOffTarget)||0)
+    }
+  };
+};
+const getTeamMatchPlayerPool=(f,side)=>{
+  const lu=getMatchLineups(f);
+  const xi=side==='away'?lu.awayXI:lu.homeXI;
+  const subs=side==='away'?lu.awaySubs:lu.homeSubs;
+  const out=[];
+  const seen=new Set();
+  (xi||[]).forEach((p,idx)=>{
+    const nm=(p&&p.name||'').trim();
+    if(!nm||seen.has(nm.toLowerCase()))return;
+    seen.add(nm.toLowerCase());
+    out.push({name:nm,num:p.num||String(idx+1),pos:p.pos||'MID',group:'Starting XI'});
+  });
+  (subs||[]).forEach((p,idx)=>{
+    const nm=(p&&p.name||'').trim();
+    if(!nm||seen.has(nm.toLowerCase()))return;
+    seen.add(nm.toLowerCase());
+    out.push({name:nm,num:p.num||String(idx+12),pos:p.pos||'MID',group:'Substitute'});
+  });
+  const teamName=side==='away'?f.a:f.h;
+  const regTeam=findRegisteredTeamByName(teamName);
+  if(regTeam&&Array.isArray(regTeam.members)){
+    regTeam.members.forEach(m=>{
+      const nm=(m&&m.name||'').trim();
+      if(!nm||seen.has(nm.toLowerCase()))return;
+      seen.add(nm.toLowerCase());
+      out.push({name:nm,num:'',pos:m.role||'Squad',group:'Squad'});
+    });
+  }
+  return out;
+};
+const openMatchStatsEditor=(matchId,side='home')=>{
+  if(!requireAuth('update match stats and goalscorers'))return;
+  const f=findFixture(matchId);
+  if(!f)return;
+  if(!isFixtureCreator(f)){
+    toast('Only the match organiser can update match stats');
+    return;
+  }
+  const st=getMatchStats(f);
+  const eff=getEffectiveMatchStatus(f);
+  S.statsForm={
+    matchId:f.id,
+    side:side==='away'?'away':'home',
+    stats:JSON.parse(JSON.stringify(st)),
+    goalscorers:Array.isArray(f.goalscorers)?JSON.parse(JSON.stringify(f.goalscorers)):[],
+    gPlayer:'',
+    gMinute:'',
+    incScore:eff==='Live'
+  };
+  go('editMatchStats',f.id);
+};
+const addMatchGoalscorer=()=>{
+  const sf=S.statsForm;
+  if(!sf)return;
+  const f=findFixture(sf.matchId);
+  if(!f)return;
+  const player=(sf.gPlayer||'').trim();
+  if(!player){toast('Select or type the goalscorer name');return}
+  const minRaw=(sf.gMinute||'').trim().replace(/[^0-9+]/g,'');
+  const minute=minRaw?(minRaw+"'"):(sf.gMinute||'').trim();
+  const side=sf.side==='away'?'away':'home';
+  sf.goalscorers=sf.goalscorers||[];
+  sf.goalscorers.push({
+    id:makeUUID(),
+    side,
+    team:side==='away'?f.a:f.h,
+    player,
+    minute
+  });
+  if(sf.incScore){
+    const parts=(f.sc||'0 : 0').split(':');
+    const h=parseInt(parts[0],10)||0;
+    const a=parseInt(parts[1],10)||0;
+    f.sc=side==='away'?`${h} : ${a+1}`:`${h+1} : ${a}`;
+    f.timeline=f.timeline||[];
+    f.timeline.unshift([minute||'Goal',`⚽ Goal · ${player} (${side==='away'?f.a:f.h}) — ${f.sc}`]);
+  }
+  sf.gPlayer='';
+  sf.gMinute='';
+  toast(`Added goalscorer: ${player}`);
+  render();
+};
+const pickGoalscorerFromList=name=>{
+  if(!S.statsForm)return;
+  S.statsForm.gPlayer=name||'';
+  render();
+};
+const removeMatchGoalscorer=idx=>{
+  if(!S.statsForm||!Array.isArray(S.statsForm.goalscorers))return;
+  S.statsForm.goalscorers.splice(idx,1);
+  render();
+};
+const stepMatchStat=(side,key,delta)=>{
+  if(!S.statsForm||!S.statsForm.stats||!S.statsForm.stats[side])return;
+  const cur=+S.statsForm.stats[side][key]||0;
+  S.statsForm.stats[side][key]=Math.max(0,cur+delta);
+  render();
+};
+const setMatchStatVal=(side,key,val)=>{
+  if(!S.statsForm||!S.statsForm.stats||!S.statsForm.stats[side])return;
+  S.statsForm.stats[side][key]=Math.max(0,parseInt(val,10)||0);
+};
+const saveMatchStats=()=>{
+  const sf=S.statsForm;
+  if(!sf)return;
+  const f=findFixture(sf.matchId);
+  if(!f)return;
+  f.stats=JSON.parse(JSON.stringify(sf.stats));
+  f.goalscorers=Array.isArray(sf.goalscorers)?JSON.parse(JSON.stringify(sf.goalscorers)):[];
+  if(!f.sc&&(f.s==='Live'||f.s==='Completed'))f.sc='0 : 0';
+  if(window.FCData)FCData.updateFixture(f);
+  S.sub.matchTab='Stats';
+  back();
+  toast('Match stats & goalscorers published!');
+};
+SC.editMatchStats=id=>{
+  const f=findFixture(id||(S.statsForm&&S.statsForm.matchId));
+  if(!f)return `${hdr('Match Stats')}<div class="card"><p>Match not found.</p></div>`;
+  if(!isFixtureCreator(f)){
+    return `${hdr('Match Stats')}<div class="card" style="text-align:center;padding:24px"><div class="b">Restricted Access 🔒</div><div class="sub small" style="margin-top:6px">Only the Match Organiser can update stats and goalscorers.</div><button class="btn sm" style="margin-top:14px" onclick="back()">Back to Match</button></div>`;
+  }
+  if(!S.statsForm||String(S.statsForm.matchId)!==String(f.id)){
+    const st=getMatchStats(f);
+    const eff=getEffectiveMatchStatus(f);
+    S.statsForm={matchId:f.id,side:'home',stats:JSON.parse(JSON.stringify(st)),goalscorers:Array.isArray(f.goalscorers)?JSON.parse(JSON.stringify(f.goalscorers)):[],gPlayer:'',gMinute:'',incScore:eff==='Live'};
+  }
+  const sf=S.statsForm;
+  const isAway=sf.side==='away';
+  const curTeam=isAway?f.a:f.h;
+  const pool=getTeamMatchPlayerPool(f,sf.side);
+  const xiPool=pool.filter(p=>p.group==='Starting XI');
+  const subPool=pool.filter(p=>p.group==='Substitute');
+  const squadPool=pool.filter(p=>p.group==='Squad');
+  const statRows=[
+    ['shotsOnTarget','Shots on Target'],
+    ['shotsOffTarget','Shots off Target'],
+    ['corners','Corner Kicks'],
+    ['saves','Saves']
+  ];
+  const scorersList=sf.goalscorers||[];
+  return `${hdr('Update Stats & Goalscorers')}
+  <div class="card" style="margin-bottom:14px;background:var(--surface2)">
+    <div class="row sp" style="margin-bottom:8px">
+      <b>⚽ Add Goalscorer</b>
+      <span class="tag gold">${f.sc||'0 : 0'}</span>
+    </div>
+    <div class="tabs" style="margin-bottom:10px">
+      <button type="button" class="${!isAway?'on':''}" onclick="S.statsForm.side='home';S.statsForm.gPlayer='';render()">🏠 ${f.h}</button>
+      <button type="button" class="${isAway?'on':''}" onclick="S.statsForm.side='away';S.statsForm.gPlayer='';render()">✈️ ${f.a}</button>
+    </div>
+    ${pool.length?`
+      <div class="field" style="margin-bottom:8px">Select from ${curTeam} Lineup / Substitutes
+        <select onchange="if(this.value)pickGoalscorerFromList(this.value)">
+          <option value="">-- Choose a player (or type below) --</option>
+          ${xiPool.length?`<optgroup label="Starting Lineup">${xiPool.map(p=>`<option value="${escAttr(p.name)}" ${sf.gPlayer===p.name?'selected':''}>${p.num?'#'+p.num+' ':''}${escAttr(p.name)} (${p.pos})</option>`).join('')}</optgroup>`:''}
+          ${subPool.length?`<optgroup label="Substitutes">${subPool.map(p=>`<option value="${escAttr(p.name)}" ${sf.gPlayer===p.name?'selected':''}>${p.num?'#'+p.num+' ':''}${escAttr(p.name)} (Sub · ${p.pos})</option>`).join('')}</optgroup>`:''}
+          ${squadPool.length?`<optgroup label="Registered Squad">${squadPool.map(p=>`<option value="${escAttr(p.name)}" ${sf.gPlayer===p.name?'selected':''}>${escAttr(p.name)} (${p.pos})</option>`).join('')}</optgroup>`:''}
+        </select>
+      </div>
+    `:`<div class="sub small" style="margin-bottom:8px">No lineup uploaded for ${curTeam} yet — type the goalscorer's name below.</div>`}
+    <div class="row" style="gap:8px">
+      <div class="field grow" style="margin-bottom:8px">Or Type Player Name
+        <input value="${escAttr(sf.gPlayer||'')}" oninput="S.statsForm.gPlayer=this.value" placeholder="e.g. Victor Osimhen" onkeydown="if(event.key==='Enter'){event.preventDefault();addMatchGoalscorer()}">
+      </div>
+      <div class="field" style="width:88px;margin-bottom:8px">Minute
+        <input value="${escAttr(sf.gMinute||'')}" oninput="S.statsForm.gMinute=this.value" placeholder="e.g. 42'" onkeydown="if(event.key==='Enter'){event.preventDefault();addMatchGoalscorer()}">
+      </div>
+    </div>
+    <div class="opt" style="padding:10px 12px;margin-bottom:10px" onclick="S.statsForm.incScore=!S.statsForm.incScore;render()">
+      <div class="grow"><b class="small">Also +1 to match score (${f.sc||'0 : 0'})</b><div class="muted" style="font-size:11px">Turn off if final score is already set</div></div>
+      <div class="tog ${sf.incScore?'on':''}"><i></i></div>
+    </div>
+    <button type="button" class="btn sm" style="width:100%" onclick="addMatchGoalscorer()">${ic('plus')}Add Goalscorer for ${curTeam}</button>
+    ${scorersList.length?`
+      <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line)">
+        <div class="small b" style="margin-bottom:6px;color:var(--muted)">RECORDED GOALSCORERS (${scorersList.length})</div>
+        <div class="list">
+          ${scorersList.map((gs,idx)=>`
+            <div class="row sp" style="padding:7px 0;border-bottom:1px solid var(--line)">
+              <div class="row" style="gap:8px">
+                <span class="tag ok" style="font-size:10.5px">${gs.minute||'⚽'}</span>
+                <div>
+                  <div class="b small">${gs.player}</div>
+                  <div class="muted" style="font-size:11px">${gs.team||(gs.side==='away'?f.a:f.h)}</div>
+                </div>
+              </div>
+              <button type="button" class="btn sm ghost" style="padding:3px 8px;color:var(--bad)" onclick="removeMatchGoalscorer(${idx})">✕</button>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `:''}
+  </div>
+
+  <div class="card" style="margin-bottom:14px">
+    <div class="row sp" style="margin-bottom:10px">
+      <b>📊 Match Statistics</b>
+      <span class="small muted">${f.h} vs ${f.a}</span>
+    </div>
+    ${statRows.map(sr=>{
+      const key=sr[0],label=sr[1];
+      const hVal=sf.stats.home[key]||0,aVal=sf.stats.away[key]||0;
+      return `
+      <div style="padding:10px 0;border-bottom:1px solid var(--line)">
+        <div class="small b" style="text-align:center;margin-bottom:8px">${label}</div>
+        <div class="row sp" style="gap:10px">
+          <div class="row grow" style="gap:6px;justify-content:center">
+            <button type="button" class="round" style="width:30px;height:30px;font-size:14px" onclick="stepMatchStat('home','${key}',-1)">−</button>
+            <input type="number" min="0" value="${hVal}" style="width:52px;text-align:center;padding:6px 4px;border-radius:8px;border:1px solid var(--line);background:var(--surface2);color:var(--text);font-weight:700" oninput="setMatchStatVal('home','${key}',this.value)">
+            <button type="button" class="round" style="width:30px;height:30px;font-size:14px" onclick="stepMatchStat('home','${key}',1)">+</button>
+          </div>
+          <span class="muted" style="font-size:11px">vs</span>
+          <div class="row grow" style="gap:6px;justify-content:center">
+            <button type="button" class="round" style="width:30px;height:30px;font-size:14px" onclick="stepMatchStat('away','${key}',-1)">−</button>
+            <input type="number" min="0" value="${aVal}" style="width:52px;text-align:center;padding:6px 4px;border-radius:8px;border:1px solid var(--line);background:var(--surface2);color:var(--text);font-weight:700" oninput="setMatchStatVal('away','${key}',this.value)">
+            <button type="button" class="round" style="width:30px;height:30px;font-size:14px" onclick="stepMatchStat('away','${key}',1)">+</button>
+          </div>
+        </div>
+        <div class="row sp muted" style="font-size:10.5px;margin-top:4px;padding:0 10px">
+          <span>${f.h}</span>
+          <span>${f.a}</span>
+        </div>
+      </div>`;
+    }).join('')}
+  </div>
+
+  <div class="col" style="gap:10px;width:100%">
+    <button type="button" class="btn" style="width:100%" onclick="saveMatchStats()">Save &amp; Publish Match Stats</button>
+    <button type="button" class="btn ghost" style="width:100%" onclick="back()">Cancel</button>
+  </div>`;
+};
+const renderMatchStatsTab=(f,canEdit,effStatus)=>{
+  const st=getMatchStats(f);
+  const scorers=Array.isArray(f.goalscorers)?f.goalscorers:[];
+  const hScorers=scorers.filter(g=>g.side!=='away');
+  const aScorers=scorers.filter(g=>g.side==='away');
+  const rows=[
+    ['Shots on Target',st.home.shotsOnTarget,st.away.shotsOnTarget],
+    ['Shots off Target',st.home.shotsOffTarget,st.away.shotsOffTarget],
+    ['Corner Kicks',st.home.corners,st.away.corners],
+    ['Saves',st.home.saves,st.away.saves]
+  ];
+  return `
+  <div class="card" style="margin-bottom:12px">
+    <div class="row sp" style="margin-bottom:12px">
+      <div class="row" style="gap:6px">${crest(f.h,24)}<b class="small">${f.h}</b></div>
+      <span class="tag gold">${f.sc||'0 : 0'}</span>
+      <div class="row" style="gap:6px"><b class="small">${f.a}</b>${crest(f.a,24)}</div>
+    </div>
+    ${rows.map(r=>{
+      const tot=r[1]+r[2];
+      const hPct=tot?Math.round((r[1]/tot)*100):50;
+      const aPct=tot?100-hPct:50;
+      return `
+      <div style="margin-bottom:12px">
+        <div class="row sp small" style="margin-bottom:4px">
+          <b>${r[1]}</b>
+          <span class="muted">${r[0]}</span>
+          <b>${r[2]}</b>
+        </div>
+        <div class="row" style="height:6px;border-radius:99px;overflow:hidden;background:var(--surface2);gap:2px">
+          <div style="width:${hPct}%;background:var(--brand);height:100%"></div>
+          <div style="width:${aPct}%;background:var(--accent);height:100%"></div>
+        </div>
+      </div>`;
+    }).join('')}
+  </div>
+  <div class="card" style="margin-bottom:12px">
+    <div class="b small" style="margin-bottom:8px">⚽ Goalscorers</div>
+    ${scorers.length?`
+      <div class="row sp" style="align-items:flex-start;gap:12px">
+        <div class="grow">
+          <div class="muted" style="font-size:11px;margin-bottom:4px">${f.h}</div>
+          ${hScorers.length?hScorers.map(g=>`<div class="small" style="margin-bottom:4px">⚽ <b>${g.player}</b> ${g.minute?`<span class="muted">(${g.minute})</span>`:''}</div>`).join(''):`<div class="muted small">—</div>`}
+        </div>
+        <div class="grow" style="text-align:right">
+          <div class="muted" style="font-size:11px;margin-bottom:4px">${f.a}</div>
+          ${aScorers.length?aScorers.map(g=>`<div class="small" style="margin-bottom:4px">${g.minute?`<span class="muted">(${g.minute})</span> `:''}<b>${g.player}</b> ⚽</div>`).join(''):`<div class="muted small">—</div>`}
+        </div>
+      </div>
+    `:`<div class="sub small">${effStatus==='Upcoming'?'Goalscorers will appear once the match kicks off.':'No goalscorers recorded yet.'}</div>`}
+  </div>
+  ${canEdit?`<button type="button" class="btn" style="width:100%" onclick="openMatchStatsEditor('${f.id}','home')">📊 Update Stats &amp; Goalscorers</button>`:''}`;
+};
+
 SC.match=id=>{
  const f=findFixture(id);
  if(!f&&window.FCData&&FCData.loading){
@@ -3466,11 +3773,14 @@ SC.match=id=>{
     ? `<div class="list">${tlItems.map(t=>`<div class="card small row"><span class="tag ${String(t[1]).includes('Goal')||t[0]==='FT'?'ok':''}">${t[0]}</span><span class="grow">${t[1]}</span></div>`).join('')}</div>`
     : `<div class="card" style="text-align:center;padding:22px"><div class="b">${isLive?'Match in progress':isDone?'Match concluded · Full Time':`Kickoff: ${f.t}`}</div><div class="sub small" style="margin-top:4px">${isLive||isDone?'Timeline updates are recorded by the match organiser.':'Match timeline &amp; live updates will appear here once kickoff begins.'}</div></div>`,
   Lineups:renderMatchLineupsTab(f,canEdit),
-  Stats:`<div class="card"><div class="kv"><span class="muted">Goals</span><b>${f.sc||'0 : 0'}</b></div><div class="kv"><span class="muted">Status</span><b>${effStatus}</b></div><div class="kv"><span class="muted">Venue</span><b>${f.v}</b></div></div>`,
+  Stats:renderMatchStatsTab(f,canEdit,effStatus),
   Info:`<div class="card"><div class="kv"><span class="muted">Competition</span><b>${f.comp||'Match Fixture'}</b></div><div class="kv"><span class="muted">Field / Venue</span><b>${f.v}</b></div><div class="kv"><span class="muted">Kickoff</span><b>${f.t}</b></div><div class="kv"><span class="muted">Entry</span><b>${info.feeLabel}</b></div><div class="kv"><span class="muted">Status</span><span class="tag ${isLive?'live':''}">${isLive?'Live · In Play':effStatus}</span></div><div class="kv"><span class="muted">Organiser</span><b>${f.org||'Competition Organiser'}</b></div><div class="kv"><span class="muted">Spectators</span><b>${gCount} going · ${f.attended||0} checked in</b></div></div>`
  }[k];
+ const allScorers=Array.isArray(f.goalscorers)?f.goalscorers:[];
+ const hGoalTxt=allScorers.filter(g=>g.side!=='away').map(g=>`${g.player}${g.minute?' '+g.minute:''}`).join(', ');
+ const aGoalTxt=allScorers.filter(g=>g.side==='away').map(g=>`${g.player}${g.minute?' '+g.minute:''}`).join(', ');
  return `${hdr('Match details',`<div class="row" style="gap:8px">${canEdit?`<button class="btn sm ghost" style="padding:8px 12px" onclick="openEditFixture('${sid}')">Edit</button>`:''}<button class="round" onclick="openShare('match','${sid}')">${ic('share')}</button></div>`)}\
- <div class="hero" style="text-align:center"><span class="tag ${isLive?'live':'gold'}">${isLive?"LIVE":effStatus+' · '+f.t}</span><div class="sub" style="margin:8px 0">${f.comp||'Match Fixture'} · ${f.v}</div><div class="row sp"><div style="flex:1"><div style="margin:0 auto 6px;width:44px">${crest(f.h,44)}</div><b>${f.h}</b></div><span class="score">${f.sc||(isDone?'FT':'VS')}</span><div style="flex:1"><div style="margin:0 auto 6px;width:44px">${crest(f.a,44)}</div><b>${f.a}</b></div></div></div>
+ <div class="hero" style="text-align:center"><span class="tag ${isLive?'live':'gold'}">${isLive?"LIVE":effStatus+' · '+f.t}</span><div class="sub" style="margin:8px 0">${f.comp||'Match Fixture'} · ${f.v}</div><div class="row sp"><div style="flex:1"><div style="margin:0 auto 6px;width:44px">${crest(f.h,44)}</div><b>${f.h}</b>${hGoalTxt?`<div style="font-size:10.5px;opacity:.85;margin-top:4px">⚽ ${hGoalTxt}</div>`:''}</div><span class="score">${f.sc||(isDone?'FT':'VS')}</span><div style="flex:1"><div style="margin:0 auto 6px;width:44px">${crest(f.a,44)}</div><b>${f.a}</b>${aGoalTxt?`<div style="font-size:10.5px;opacity:.85;margin-top:4px">⚽ ${aGoalTxt}</div>`:''}</div></div></div>
  ${canEdit?`<div class="org-box">
    <div class="row sp"><div><span class="tag gold">ORGANISER MATCH CONSOLE</span><div class="b small" style="margin-top:4px">Live updates sync to all spectators</div></div><button class="btn sm ghost" onclick="openEditFixture('${sid}')">Edit Match</button></div>
    <div class="mini-stats">
@@ -3482,6 +3792,7 @@ SC.match=id=>{
      ${effStatus==='Upcoming'?`<button class="btn sm" style="width:100%" onclick="orgUpdateMatch('${sid}','kickoff')">⚽ Kick Off Match (Go Live)</button>`:''}
      ${effStatus==='Live'?`<button class="btn sm" style="width:100%" onclick="orgUpdateMatch('${sid}','goalH')">⚽ +1 Goal · ${f.h}</button><button class="btn sm" style="width:100%" onclick="orgUpdateMatch('${sid}','goalA')">⚽ +1 Goal · ${f.a}</button><button class="btn sm ghost" style="width:100%" onclick="orgUpdateMatch('${sid}','ft')">🏁 End Match (Full Time)</button>`:''}
      ${effStatus==='Completed'?`<button class="btn sm ghost" style="width:100%" onclick="openEditFixture('${sid}')">Edit Final Result / Details</button>`:''}
+     ${(effStatus==='Live'||effStatus==='Completed')?`<button class="btn sm" style="width:100%" onclick="openMatchStatsEditor('${sid}','home')">📊 Add Goalscorers &amp; Match Stats</button>`:''}
      <button class="btn sm ghost" style="width:100%" onclick="openLineupEditor('${sid}','home')">📋 Publish / Edit Lineups &amp; Team Sheet</button>
    </div>
  </div>`:''}
@@ -6134,6 +6445,6 @@ try{
 setTheme('light');
 render();
 </script>
-<script src="fc-data.js?v=31"></script>
+<script src="fc-data.js?v=32"></script>
 </body>
 </html>
