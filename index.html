@@ -1480,6 +1480,23 @@ const parseWhenWindow=(whenStr,createdAt)=>{
   }
   return {startMs,endMs};
 };
+const getMatchStartMs=f=>{
+  if(!f)return Number.MAX_SAFE_INTEGER;
+  const win=parseWhenWindow(f.t,f.created_at);
+  if(win&&typeof win.startMs==='number'&&!isNaN(win.startMs))return win.startMs;
+  const s=String(f.t||'');
+  const mMap={jan:0,feb:1,mar:2,apr:3,may:4,jun:5,jul:6,aug:7,sep:8,oct:9,nov:10,dec:11};
+  const dm=s.match(/(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/i);
+  if(dm){
+    const day=parseInt(dm[1],10);
+    const month=mMap[dm[2].toLowerCase().slice(0,3)];
+    const ym=s.match(/\b(202\d)\b/);
+    const year=ym?parseInt(ym[1],10):(f.created_at?new Date(f.created_at).getFullYear():new Date().getFullYear());
+    if(month!==undefined)return new Date(year,month,day,0,0,0,0).getTime();
+  }
+  return Number.MAX_SAFE_INTEGER;
+};
+const sortFixturesByTime=list=>[...(list||[])].sort((a,b)=>getMatchStartMs(a)-getMatchStartMs(b));
 const getEffectiveMatchStatus=f=>{
   if(!f)return 'Upcoming';
   if(f.s==='Completed')return 'Completed';
@@ -2173,7 +2190,7 @@ SC.explore=()=>{const k=S.sub.explore;let body='';S.q=S.q||{};
   const etabs=['All','Professional matches','Grassroots','Local tournaments','Academy','School','University','Friendly','Festival','Charity','Training','Trials'];
   const ec=S.fil.ecat||'All';
   const q=(S.q.event||'').trim().toLowerCase();
-  const flist=dedupeFixtures(fixtures.filter(f=>getEffectiveMatchStatus(f)!=='Completed'&&(!q||String(f.h||'').toLowerCase().includes(q)||String(f.a||'').toLowerCase().includes(q)||String(f.v||'').toLowerCase().includes(q)||String(f.comp||'').toLowerCase().includes(q))));
+  const flist=sortFixturesByTime(dedupeFixtures(fixtures.filter(f=>getEffectiveMatchStatus(f)!=='Completed'&&(!q||String(f.h||'').toLowerCase().includes(q)||String(f.a||'').toLowerCase().includes(q)||String(f.v||'').toLowerCase().includes(q)||String(f.comp||'').toLowerCase().includes(q)))));
   const elist=events.filter(e=>(ec==='All'||e.cat.toLowerCase().includes(ec.toLowerCase()))&&(!q||String(e.title||'').toLowerCase().includes(q)||String(e.venue||'').toLowerCase().includes(q)||String(e.cat||'').toLowerCase().includes(q)||String(e.org||'').toLowerCase().includes(q)));
   body=`<div class="row"><div class="grow search">${ic('search')}<input id="q_event" value="${S.q.event||''}" oninput="setSearch('event',this.value,'q_event')" placeholder="Search fixtures, events or venues"></div>${q?`<button class="btn sm ghost" onclick="setSearch('event','','q_event')">Clear</button>`:''}</div>
   <div class="col" style="margin-top:12px">
@@ -2810,8 +2827,8 @@ SC.comp=id=>{
   const adminOk=isAdminUser();
   const cFixtures=fixtures.filter(f=>(f.comp||'').toLowerCase()===c.name.toLowerCase());
   cFixtures.forEach(f=>getEffectiveMatchStatus(f));
-  const cActiveFixtures=cFixtures.filter(f=>f.s!=='Completed');
-  const cResults=cFixtures.filter(f=>f.s==='Completed');
+  const cActiveFixtures=sortFixturesByTime(cFixtures.filter(f=>f.s!=='Completed'));
+  const cResults=sortFixturesByTime(cFixtures.filter(f=>f.s==='Completed'));
   const stData=computeCompStandings(c);
   const enrolled=stData.allTeams;
   if(enrolled.length>(c.enrolledTeams||[]).length)c.enrolledTeams=[...enrolled];
@@ -4501,8 +4518,8 @@ SC.team=id=>{
 
  fixtures.forEach(f=>getEffectiveMatchStatus(f));
  const tAll=dedupeFixtures(fixtures.filter(f=>normMatchStr(f.h)===normMatchStr(t.name)||normMatchStr(f.a)===normMatchStr(t.name)));
- const tUpcoming=tAll.filter(f=>getEffectiveMatchStatus(f)!=='Completed');
- const tHistory=tAll.filter(f=>getEffectiveMatchStatus(f)==='Completed');
+ const tUpcoming=sortFixturesByTime(tAll.filter(f=>getEffectiveMatchStatus(f)!=='Completed'));
+ const tHistory=sortFixturesByTime(tAll.filter(f=>getEffectiveMatchStatus(f)==='Completed'));
 
  return `${hdr('Team',`<button class="round" onclick="openShare('team','${t.id}')">${ic('share')}</button>`)}
  ${tTabs.length>1?tabsUI('teamTab',tTabs):''}
@@ -5012,7 +5029,7 @@ SC.activity=()=>{
  const renderWatchingList=list=>list.map(a=>`<div class="card"><div class="row sp"><b>${a.title}</b><span class="tag ${a.status==='attended'?'ok':'gold'}">${a.status==='attended'?'Checked In ✓':'Going'}</span></div><div class="sub small" style="margin:4px 0">${ic('pin')} ${a.venue} · ${a.when}</div>${a.status==='going'?`<div class="col" style="margin-top:10px"><button class="btn sm gold" onclick="verifyPitchPresence('${a.type}','${a.id}')">📍 I'm at the venue (Check In)</button><button class="btn sm ghost" onclick="go('${a.type==='event'?'event':'match'}','${a.id}')">View Match Details</button></div>`:`<div class="col" style="margin-top:10px"><button class="btn sm" onclick="go('${a.type==='event'?'event':'match'}','${a.id}')">View Match</button><button class="btn sm ghost" onclick="openShare('${a.type==='event'?'event':'match'}','${a.id}')">Share Match</button></div>`}</div>`).join('');
 
  const renderOrganisedMatches=(myFix,myEvs)=>[
-   ...myFix.map(f=>`<div class="card"><div class="row sp"><b>${f.h} vs ${f.a}</b><span class="tag ${f.s==='Live'?'live':'gold'}">${f.s} · Organiser</span></div><div class="sub small" style="margin:4px 0">${ic('pin')} ${f.v} · ${f.t}</div><div class="col" style="margin-top:10px"><button class="btn sm" onclick="go('match','${f.id}')">Open Match Console</button><button class="btn sm ghost" onclick="openEditFixture('${f.id}')">Edit Fixture</button><button class="btn sm ghost" onclick="openShare('match','${f.id}')">Share Match Link</button></div></div>`),
+   ...sortFixturesByTime(myFix).map(f=>`<div class="card"><div class="row sp"><b>${f.h} vs ${f.a}</b><span class="tag ${f.s==='Live'?'live':'gold'}">${f.s} · Organiser</span></div><div class="sub small" style="margin:4px 0">${ic('pin')} ${f.v} · ${f.t}</div><div class="col" style="margin-top:10px"><button class="btn sm" onclick="go('match','${f.id}')">Open Match Console</button><button class="btn sm ghost" onclick="openEditFixture('${f.id}')">Edit Fixture</button><button class="btn sm ghost" onclick="openShare('match','${f.id}')">Share Match Link</button></div></div>`),
    ...myEvs.map(e=>`<div class="card"><div class="row sp"><b>${e.title}</b><span class="tag gold">${e.cat} · Organiser</span></div><div class="sub small" style="margin:4px 0">${ic('pin')} ${e.venue} · ${e.when}</div><div class="col" style="margin-top:10px"><button class="btn sm" onclick="go('event','${e.id}')">Manage Event</button><button class="btn sm ghost" onclick="openEditEvent('${e.id}')">Edit Event</button><button class="btn sm ghost" onclick="openShare('event','${e.id}')">Share Event Link</button></div></div>`)
  ].join('');
 
@@ -6770,7 +6787,7 @@ ${DraftManager.count()?`<div class="card row sp" style="margin:14px 0 0;padding:
 <div class="deck" onclick="go('venue',0)"><div ${pic('venue1',200)}><span class="pill-w">2.1 km</span><div class="dk"><div><div class="dkt">Lekki Goal Arena</div><div class="dks">${ic('pin')} Lekki Phase 1 · ${ic('star')} 4.7</div></div><div class="dkp">${N(25000)}<small>/hr</small></div></div></div></div>
 <div class="qrow"><button class="qa" onclick="jump('venues')"><i>${ic('pin')}</i>Book Pitch</button><button class="qa" onclick="startCreateGame()"><i>${ic('plus')}</i>Create Game</button><button class="qa" onclick="jump('events')"><i>${ic('trophy')}</i>Events</button><button class="qa" onclick="S.sub.community='Teams';tab('community')"><i>${ic('users')}</i>Teams</button></div>
 <h2 class="sec">Open games near you <a onclick="jump('games')">See all ${ic('chev')}</a></h2>${games.length?`<div class="hscroll">${games.map(g=>`<div style="width:276px">${gameCard(g)}</div>`).join('')}</div>`:`<div class="card small muted" style="text-align:center;padding:16px">No open games yet. <a style="color:var(--brand);font-weight:600;cursor:pointer" onclick="startCreateGame()">Host the first game</a></div>`}
-${(()=>{const hf=dedupeFixtures(fixtures.filter(f=>getEffectiveMatchStatus(f)!=='Completed'));return hf.length?`<h2 class="sec">Fixtures to watch near you <a onclick="jump('events')">See all ${ic('chev')}</a></h2><div class="list">${hf.slice(0,3).map(matchRow).join('')}</div>`:''})()}
+${(()=>{const hf=sortFixturesByTime(dedupeFixtures(fixtures.filter(f=>getEffectiveMatchStatus(f)!=='Completed')));return hf.length?`<h2 class="sec">Fixtures to watch near you <a onclick="jump('events')">See all ${ic('chev')}</a></h2><div class="list">${hf.slice(0,3).map(matchRow).join('')}</div>`:''})()}
 <h2 class="sec">Nearby pitches <a onclick="jump('venues')">See all ${ic('chev')}</a></h2><div class="list">${venues.map(v=>`<div class="card vrow" onclick="go('venue',${v.id})"><div class="img has th" style="background-image:url(img/${v.im}.jpg)"></div><div class="grow"><div class="b">${v.name}</div><div class="sub small">${ic('pin')} ${v.area} · ${v.km} km</div><div class="row" style="gap:8px;margin-top:8px"><span class="tag ${v.id==1?'warn':'ok'}">${slotsLeft[v.id]}</span><span class="rate small">${ic('star')}${v.rating}</span></div></div>${ic('chev')}</div>`).join('')}</div>
 ${events.length?`<h2 class="sec">Upcoming football events <a onclick="jump('events')">See all ${ic('chev')}</a></h2><div class="hscroll">${events.slice(0,3).map(e=>`<div style="width:284px">${eventCard(e)}</div>`).join('')}</div>`:''}
 ${comps.length?`<h2 class="sec">Popular competitions</h2><div class="list">${comps.map(c=>`<div class="card row" onclick="go('comp',${c.id})"><div class="badge" style="background:var(--accent);color:var(--accent-ink)">${ic('trophy')}</div><div class="grow"><div class="b">${c.name}</div><div class="sub">${c.type} · ${c.season}</div></div>${ic('chev')}</div>`).join('')}</div>`:''}
@@ -7079,6 +7096,6 @@ try{
 setTheme('light');
 render();
 </script>
-<script src="fc-data.js?v=39"></script>
+<script src="fc-data.js?v=40"></script>
 </body>
 </html>

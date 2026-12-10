@@ -1,4 +1,4 @@
-const CACHE_NAME = 'football-community-v39';
+const CACHE_NAME = 'football-community-v40';
 const CORE_ASSETS = [
   './',
   './index.html',
