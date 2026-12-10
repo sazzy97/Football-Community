@@ -2829,6 +2829,20 @@ SC.comp=id=>{
   cFixtures.forEach(f=>getEffectiveMatchStatus(f));
   const cActiveFixtures=sortFixturesByTime(cFixtures.filter(f=>f.s!=='Completed'));
   const cResults=sortFixturesByTime(cFixtures.filter(f=>f.s==='Completed'));
+  const compScorersMap=new Map();
+  cFixtures.forEach(f=>{
+    (Array.isArray(f.goalscorers)?f.goalscorers:[]).forEach(g=>{
+      const pName=String((g&&g.player)||'').trim();
+      if(!pName)return;
+      const tName=String((g&&g.team)||(g&&g.side==='away'?f.a:f.h)||'').trim();
+      const key=pName.toLowerCase()+'||'+tName.toLowerCase();
+      const cur=compScorersMap.get(key)||{player:pName,team:tName,goals:0};
+      cur.goals+=1;
+      compScorersMap.set(key,cur);
+    });
+  });
+  const compScorers=[...compScorersMap.values()].sort((a,b)=>b.goals-a.goals||a.player.localeCompare(b.player));
+  const totalCompGoals=compScorers.reduce((sum,r)=>sum+r.goals,0);
   const stData=computeCompStandings(c);
   const enrolled=stData.allTeams;
   if(enrolled.length>(c.enrolledTeams||[]).length)c.enrolledTeams=[...enrolled];
@@ -2918,6 +2932,41 @@ SC.comp=id=>{
         </div>
       `}
     `,
+    Goalscorers: `
+      ${compScorers.length ? `
+        <div class="card" style="margin-bottom:12px;background:var(--surface2)">
+          <div class="row sp">
+            <div>
+              <div class="b">⚽ Top Goalscorers</div>
+              <div class="sub small">${compScorers.length} scorer${compScorers.length===1?'':'s'} · ${totalCompGoals} goal${totalCompGoals===1?'':'s'} recorded</div>
+            </div>
+            <span class="tag gold">${c.name}</span>
+          </div>
+        </div>
+        <div class="list">
+          ${compScorers.map((s,idx)=>`
+            <div class="card row" style="gap:10px;cursor:pointer" onclick="go('player','${s.player.replace(/'/g,"\\'")}')">
+              <span class="tag ${idx===0?'gold':idx<3?'ok':''}" style="min-width:28px;text-align:center">${idx+1}</span>
+              ${crest(s.team,34)}
+              <div class="grow" style="min-width:0">
+                <div class="b" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${s.player}</div>
+                <div class="sub small" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${s.team}</div>
+              </div>
+              <div style="text-align:right;flex:none">
+                <div style="font-size:18px;font-weight:800;color:var(--brand)">${s.goals}</div>
+                <div class="muted" style="font-size:10.5px">goal${s.goals===1?'':'s'}</div>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      ` : `
+        <div class="card" style="text-align:center;padding:24px">
+          <div style="font-size:32px;margin-bottom:6px">⚽</div>
+          <div class="b">No goalscorers recorded yet</div>
+          <div class="sub small" style="margin-top:4px">Goalscorers added to matches in ${c.name} will appear here automatically with their goals and team.</div>
+        </div>
+      `}
+    `,
     Info: `
       <div class="card">
         <h2 class="sec" style="margin-top:0">Tournament Information</h2>
@@ -2997,7 +3046,7 @@ SC.comp=id=>{
     </div>
   </div>
   ${adminBar}
-  ${tabsUI('compTab',['Fixtures','Results','Standings','Teams','Info'])}
+  ${tabsUI('compTab',['Fixtures','Results','Standings','Goalscorers','Teams','Info'])}
   ${body}`;
 };
 
@@ -7096,6 +7145,6 @@ try{
 setTheme('light');
 render();
 </script>
-<script src="fc-data.js?v=40"></script>
+<script src="fc-data.js?v=41"></script>
 </body>
 </html>
