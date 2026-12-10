@@ -2829,9 +2829,12 @@ SC.comp=id=>{
   cFixtures.forEach(f=>getEffectiveMatchStatus(f));
   const cActiveFixtures=sortFixturesByTime(cFixtures.filter(f=>f.s!=='Completed'));
   const cResults=sortFixturesByTime(cFixtures.filter(f=>f.s==='Completed'));
+  const isOwnGoalEntry=g=>Boolean(g&&(g.ownGoal||/\(\s*og\s*\)|\bown\s*goal\b/i.test(String(g.player||''))));
   const compScorersMap=new Map();
+  let ownGoalsCount=0;
   cFixtures.forEach(f=>{
     (Array.isArray(f.goalscorers)?f.goalscorers:[]).forEach(g=>{
+      if(isOwnGoalEntry(g)){ownGoalsCount+=1;return}
       const pName=String((g&&g.player)||'').trim();
       if(!pName)return;
       const tName=String((g&&g.team)||(g&&g.side==='away'?f.a:f.h)||'').trim();
@@ -2842,7 +2845,7 @@ SC.comp=id=>{
     });
   });
   const compScorers=[...compScorersMap.values()].sort((a,b)=>b.goals-a.goals||a.player.localeCompare(b.player));
-  const totalCompGoals=compScorers.reduce((sum,r)=>sum+r.goals,0);
+  const totalCompGoals=compScorers.reduce((sum,r)=>sum+r.goals,0)+ownGoalsCount;
   const stData=computeCompStandings(c);
   const enrolled=stData.allTeams;
   if(enrolled.length>(c.enrolledTeams||[]).length)c.enrolledTeams=[...enrolled];
@@ -2933,16 +2936,18 @@ SC.comp=id=>{
       `}
     `,
     Goalscorers: `
-      ${compScorers.length ? `
+      ${(compScorers.length||ownGoalsCount) ? `
         <div class="card" style="margin-bottom:12px;background:var(--surface2)">
           <div class="row sp">
             <div>
               <div class="b">⚽ Top Goalscorers</div>
-              <div class="sub small">${compScorers.length} scorer${compScorers.length===1?'':'s'} · ${totalCompGoals} goal${totalCompGoals===1?'':'s'} recorded</div>
+              <div class="sub small">${compScorers.length} scorer${compScorers.length===1?'':'s'} · ${totalCompGoals} goal${totalCompGoals===1?'':'s'} recorded${ownGoalsCount?` · ${ownGoalsCount} own goal${ownGoalsCount===1?'':'s'}`:''}</div>
             </div>
             <span class="tag gold">${c.name}</span>
           </div>
         </div>
+      ` : ''}
+      ${compScorers.length ? `
         <div class="list">
           ${compScorers.map((s,idx)=>`
             <div class="card row" style="gap:10px;cursor:pointer" onclick="go('player','${s.player.replace(/'/g,"\\'")}')">
@@ -2962,8 +2967,8 @@ SC.comp=id=>{
       ` : `
         <div class="card" style="text-align:center;padding:24px">
           <div style="font-size:32px;margin-bottom:6px">⚽</div>
-          <div class="b">No goalscorers recorded yet</div>
-          <div class="sub small" style="margin-top:4px">Goalscorers added to matches in ${c.name} will appear here automatically with their goals and team.</div>
+          <div class="b">${ownGoalsCount?'No individual goalscorers yet':'No goalscorers recorded yet'}</div>
+          <div class="sub small" style="margin-top:4px">${ownGoalsCount?`${ownGoalsCount} own goal${ownGoalsCount===1?'':'s'} recorded in ${c.name} (excluded from the top scorers list).`:`Goalscorers added to matches in ${c.name} will appear here automatically with their goals and team.`}</div>
         </div>
       `}
     `,
@@ -3626,6 +3631,7 @@ const openMatchStatsEditor=(matchId,side='home')=>{
     goalscorers:Array.isArray(f.goalscorers)?JSON.parse(JSON.stringify(f.goalscorers)):[],
     gPlayer:'',
     gMinute:'',
+    isOwnGoal:false,
     incScore:eff==='Live'
   };
   go('editMatchStats',f.id);
@@ -3640,26 +3646,30 @@ const commitPendingGoalscorer=(sf,f,silent)=>{
   const minRaw=rawMin.replace(/[^0-9+]/g,'');
   const minute=minRaw?(minRaw+"'"):rawMin;
   const side=sf.side==='away'?'away':'home';
+  const ownGoal=Boolean(sf.isOwnGoal||/\(\s*og\s*\)|\bown\s*goal\b/i.test(player));
   sf.goalscorers=sf.goalscorers||[];
   sf.goalscorers.push({
     id:makeUUID(),
     side,
     team:side==='away'?f.a:f.h,
     player,
-    minute
+    minute,
+    ownGoal
   });
   f.timeline=f.timeline||[];
+  const ogLabel=ownGoal?' (OG)':'';
   if(sf.incScore){
     const parts=(f.sc||'0 : 0').split(':');
     const h=parseInt(parts[0],10)||0;
     const a=parseInt(parts[1],10)||0;
     f.sc=side==='away'?`${h} : ${a+1}`:`${h+1} : ${a}`;
-    f.timeline.unshift([minute||'Goal',`⚽ Goal · ${player} (${side==='away'?f.a:f.h}) — ${f.sc}`]);
+    f.timeline.unshift([minute||'Goal',`⚽ Goal · ${player}${ogLabel} (${side==='away'?f.a:f.h}) — ${f.sc}`]);
   }else{
-    f.timeline.unshift([minute||'⚽',`⚽ Goal · ${player} (${side==='away'?f.a:f.h})`]);
+    f.timeline.unshift([minute||'⚽',`⚽ Goal · ${player}${ogLabel} (${side==='away'?f.a:f.h})`]);
   }
   sf.gPlayer='';
   sf.gMinute='';
+  sf.isOwnGoal=false;
   if(pEl)pEl.value='';
   if(mEl)mEl.value='';
   if(!silent)toast(`Added goalscorer: ${player}`);
@@ -3691,7 +3701,7 @@ const buildMatchTimeline=f=>{
   const parseMin=m=>{const n=parseInt(String(m||'').replace(/[^0-9]/g,''),10);return isNaN(n)?0:n};
   const goalRows=scorers.map(g=>[
     g.minute||'⚽',
-    `⚽ Goal · ${g.player} (${g.team||(g.side==='away'?f.a:f.h)})`
+    `⚽ Goal · ${g.player}${g.ownGoal?' (OG)':''} (${g.team||(g.side==='away'?f.a:f.h)})`
   ]).sort((a,b)=>parseMin(b[0])-parseMin(a[0]));
   const ftRows=nonGoal.filter(t=>t[0]==='FT');
   const otherRows=nonGoal.filter(t=>t[0]!=='FT');
@@ -3804,6 +3814,10 @@ SC.editMatchStats=id=>{
       <div class="field" style="width:88px;margin-bottom:8px">Minute
         <input id="ms_gminute" value="${escAttr(sf.gMinute||'')}" oninput="S.statsForm.gMinute=this.value" placeholder="e.g. 42'" onkeydown="if(event.key==='Enter'){event.preventDefault();addMatchGoalscorer()}">
       </div>
+    </div>
+    <div class="opt" style="padding:10px 12px;margin-bottom:8px" onclick="S.statsForm.isOwnGoal=!S.statsForm.isOwnGoal;render()">
+      <div class="grow"><b class="small">Own Goal (OG)</b><div class="muted" style="font-size:11px">Counted in match score &amp; summary, excluded from top scorers</div></div>
+      <div class="tog ${sf.isOwnGoal?'on':''}"><i></i></div>
     </div>
     <div class="opt" style="padding:10px 12px;margin-bottom:10px" onclick="S.statsForm.incScore=!S.statsForm.incScore;render()">
       <div class="grow"><b class="small">Also +1 to match score (${f.sc||'0 : 0'})</b><div class="muted" style="font-size:11px">Turn off if final score is already set</div></div>
@@ -7145,6 +7159,6 @@ try{
 setTheme('light');
 render();
 </script>
-<script src="fc-data.js?v=41"></script>
+<script src="fc-data.js?v=42"></script>
 </body>
 </html>
